@@ -54,18 +54,18 @@ enum GameOverCopy {
     private static var lastFar: String?
 
     static func winLine() -> String {
-        draw(from: win, deck: &winDeck, last: &lastWin)
+        breakingSentences(draw(from: win, deck: &winDeck, last: &lastWin))
     }
 
     static func line(collectedBeyondSeed: Int, snakeLetters: Int, remaining: Int) -> String {
         if collectedBeyondSeed <= 1 {
             let count = snakeLetters <= 2 ? "Two" : "Three"
-            return "\(count) letters, good sir? A jester spelleth better drunk."
+            return breakingSentences("\(count) letters, good sir? A jester spelleth better drunk.")
         }
         if remaining <= 2 {
-            return draw(from: nearMiss, deck: &nearDeck, last: &lastNear)
+            return breakingSentences(draw(from: nearMiss, deck: &nearDeck, last: &lastNear))
         }
-        return draw(from: farMiss, deck: &farDeck, last: &lastFar)
+        return breakingSentences(draw(from: farMiss, deck: &farDeck, last: &lastFar))
     }
 
     /// Shuffle through a bank; after a full pass, reshuffle and skip the line just used.
@@ -79,5 +79,22 @@ enum GameOverCopy {
         let line = deck.removeLast()
         last = line
         return line
+    }
+
+    /// Puts each sentence on its own line so a follow-up never runs on after a `.`, `!`, or `?`.
+    private static func breakingSentences(_ text: String) -> String {
+        var lines: [String] = []
+        var current = ""
+        for character in text {
+            current.append(character)
+            if ".!?".contains(character) {
+                let trimmed = current.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { lines.append(trimmed) }
+                current = ""
+            }
+        }
+        let leftover = current.trimmingCharacters(in: .whitespaces)
+        if !leftover.isEmpty { lines.append(leftover) }
+        return lines.joined(separator: "\n")
     }
 }
