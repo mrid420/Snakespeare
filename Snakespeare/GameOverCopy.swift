@@ -1,0 +1,83 @@
+//
+//  GameOverCopy.swift
+//  Snakespeare
+//
+
+import Foundation
+
+/// Shakespearean send-off when a run ends. Win, near-miss, far-miss, and barely-played
+/// lines live in separate banks; the shuffled banks deal without immediate repeats.
+enum GameOverCopy {
+    private static let win: [String] = [
+        "Well spoken, wordsmith! The tongue hath found its glory.",
+        "Thy quill hath conquered, a victory worthy of the bard himself!",
+        "Huzzah! Not a letter wasted, not a word unearned.",
+        "The alphabet bows before thee, o master of verse!",
+        "A triumph most eloquent, thy wit hath no equal this eve.",
+        "Thou hast spoken true, and fortune smiles upon thy tongue.",
+        "Snakespeare himself would weep with pride, good player.",
+        "Victory! Thy words shall echo through the ages.",
+        "Well met, clever one, the letters yield to thy command.",
+        "A masterstroke! Even kings envy such wordplay.",
+    ]
+
+    /// Close: only one or two letters still missing from the word.
+    private static let nearMiss: [String] = [
+        "Fear not, thy tale is but half told.",
+        "A worthy fall, good bard. E'en the greatest scribes did blot their pages first.",
+        "Thou hast stumbled, not failed — rise, and spell anew!",
+        "The tail grew short, but thy wit grows longer with each try.",
+        "Alas, poor snake! Yet fortune favors those who play again.",
+        "This be not thine end, but merely Act One's close.",
+        "Thy words did falter, but thy spirit did not.",
+        "A gentle defeat, dear player, the next word calleth thy name.",
+    ]
+
+    /// Far: more than two letters still missing, and the snake grew past a single bite.
+    private static let farMiss: [String] = [
+        "Alack, thy vocabulary hath the depth of a puddle.",
+        "Thy snake did perish in shame, as did thine dignity.",
+        "Even the village fool doth know more words than thee.",
+        "A tragedy worthy of the stage, thy skill, that is.",
+        "Thou hast brought dishonor upon the entire language, good sir.",
+        "Verily, a snail outpaceth thy wit this eve.",
+        "The letters themselves did flee, fearing thy incompetence.",
+        "One word? Prithee, didst thou even attempt to try?",
+        "Thy performance hath moved me, to laughter, not tears.",
+    ]
+
+    private static var winDeck: [String] = []
+    private static var nearDeck: [String] = []
+    private static var farDeck: [String] = []
+    private static var lastWin: String?
+    private static var lastNear: String?
+    private static var lastFar: String?
+
+    static func winLine() -> String {
+        draw(from: win, deck: &winDeck, last: &lastWin)
+    }
+
+    static func line(collectedBeyondSeed: Int, snakeLetters: Int, remaining: Int) -> String {
+        if collectedBeyondSeed <= 1 {
+            let count = snakeLetters <= 2 ? "Two" : "Three"
+            return "\(count) letters, good sir? A jester spelleth better drunk."
+        }
+        if remaining <= 2 {
+            return draw(from: nearMiss, deck: &nearDeck, last: &lastNear)
+        }
+        return draw(from: farMiss, deck: &farDeck, last: &lastFar)
+    }
+
+    /// Shuffle through a bank; after a full pass, reshuffle and skip the line just used.
+    private static func draw(from bank: [String], deck: inout [String], last: inout String?) -> String {
+        if deck.isEmpty {
+            deck = bank.shuffled()
+            if deck.count > 1, deck.last == last {
+                deck.swapAt(deck.count - 1, 0)
+            }
+        }
+        let line = deck.removeLast()
+        last = line
+        return line
+    }
+}

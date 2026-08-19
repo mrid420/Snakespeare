@@ -1,0 +1,1417 @@
+//
+//  WordSnakeEngine.swift
+//  Snakespeare
+//
+
+import CoreGraphics
+import Foundation
+import UIKit
+
+/// Simulates a snake made of letters.
+///
+/// The head always cruises forward at a steady speed. A virtual-joystick drag
+/// sets the desired heading (slither.io-style); speed never boosts toward a point.
+/// Corners stay rounded because the turn rate is capped by `turnRadius`.
+@Observable
+final class WordSnakeEngine {
+
+    struct Glyph {
+        let character: Character
+        let position: CGPoint
+        let angle: CGFloat
+        let opacity: CGFloat
+        /// Swells while a swallowed letter squeezes past, and while this letter is itself emerging.
+        let scale: CGFloat
+    }
+
+    /// Where a letter stands relative to the word. Re-read every frame, since the chain keeps shuffling.
+    enum LetterMatch {
+        /// Sitting in its true slot, with every letter ahead of it collected.
+        case placed
+        /// Belongs to the word, but is still working its way back to its slot.
+        case adrift
+        /// The word has no room for it. It rides at the back until a letter that belongs shoves it out.
+        case foreign
+
+        var opacity: CGFloat {
+            switch self {
+            case .placed: 1
+            case .adrift: 0.7
+            case .foreign: 0.3
+            }
+        }
+    }
+
+    private struct BodyLetter {
+        let character: Character
+        /// Slot of `word` this letter claims, or nil when the word has no room for it.
+        let slot: Int?
+        /// Width of the glyph at rest, measured once when the letter joins the chain.
+        let width: CGFloat
+        /// Distance back along the trail this letter is drawn at, re-spaced every frame.
+        var offset: CGFloat
+        /// 0...1 sweep of the swallow swell. Rests at 1, where the swell is back to nothing.
+        var bulge: CGFloat
+        /// 0...1 growth of a freshly swallowed letter sliding out of the letter ahead of it.
+        var emergence: CGFloat
+        /// Drawn opacity, easing toward whatever `LetterMatch` the letter turns out to be.
+        var opacity: CGFloat
+        /// Time left at full strength before the fade to 70% or 30% is allowed to start.
+        var opacityHold: CGFloat
+        /// Nil while the letter is staying. Once a correct letter shoves it out, 0...1 as it slides
+        /// clear of the tail on its way back to the field.
+        var departure: CGFloat?
+    }
+
+    /// A swallowed letter working its way down the inside of the chain. Nothing is drawn for it —
+    /// the letters it squeezes past swell instead — until it reaches its place and joins the body.
+    private struct Swallowed {
+        let character: Character
+        let slot: Int?
+        /// Letters squeezed past so far, fractional between steps.
+        var travel: CGFloat
+        /// How many letters have already been told to swell, so none is nudged twice.
+        var passed: Int
+    }
+
+    struct Floater {
+        var character: Character
+        var position: CGPoint
+        var velocity: CGPoint
+        var angle: CGFloat
+        var spin: CGFloat
+        var fontSize: CGFloat
+        var radius: CGFloat
+        /// Letters shed by the snake when it broke. Cleared on retry.
+        var isDebris: Bool
+        /// Sequential prefix length this letter was mixed for. Nil out in the far field.
+        var mixedForPrefixLength: Int? = nil
+    }
+
+    // MARK: Tuning
+
+    /// Point radius of the tightest turn the snake can make.
+    private let turnRadius: CGFloat = 46
+    private let maxTurnRate: CGFloat = 7.5
+    private let cruiseSpeed: CGFloat = 220
+    private let boostSpeed: CGFloat = 440
+    private let boostDuration: TimeInterval = 2
+    private let boostCooldown: TimeInterval = 4
+    private let acceleration: CGFloat = 1800
+    /// Fixed spacing between *committed* trail samples. The live tip is updated every frame.
+    private let trailSampleSpacing: CGFloat = 2
+    private let edgeInset: CGFloat = 8
+    /// Extra space after each glyph. Negative values pull letters closer together.
+    private let tracking: CGFloat = -1
+    /// World field size. Density is sparse on purpose; the opening view is filled separately.
+    private let floaterCount = 2_400
+    /// Centre-to-centre spacing for letters pulled onto the opening camera.
+    private let openingViewSpacing: CGFloat = 179
+    /// Only this deep from the screen rim is filled at spawn; the middle stays open.
+    private let openingEdgeBand: CGFloat = 96
+    /// Extra empty halo around the snake and the heading it starts on, on top of letter radii.
+    private let openingPathClearance: CGFloat = 56
+    private let floaterAlphabet = Array("abcdefghijklmnopqrstuvwxyz")
+    /// Nearby field mix: intended next letter, bait that continues a different word, and noise.
+    private let mixCorrectShare = 0.25
+    private let mixDecoyShare = 0.30
+    private let lexicon = WordLexicon.bundled
+    private let floaterMinSize: CGFloat = 30
+    private let floaterMaxSize: CGFloat = 60
+    /// Clear space held between neighbouring letters so they never touch.
+    private let floaterGap: CGFloat = 10
+    /// Extra reach on the head, so a letter is swallowed a frame before the neck could shoulder it away.
+    private let mouthReach: CGFloat = 4
+    /// How far a letter swells as the swallowed one squeezes past it.
+    private let swallowBulge: CGFloat = 0.26
+    private let swallowBulgeDuration: CGFloat = 0.19
+    /// Next letter starts scaling up when the previous has finished this fraction of its shrink.
+    /// 1 would wait until it is fully at rest; 0.75 starts with a quarter of the shrink still showing.
+    private let swallowScaleDownHandoff: CGFloat = 0.75
+    /// Scale-up and slide-out of a letter that has just landed in the chain.
+    private let emergenceDuration: CGFloat = 0.06
+    /// How long a landed letter stays at full strength after it has finished growing into place.
+    private let opacityHoldDuration: CGFloat = 0.08
+    /// Time a letter then takes to fade from 100% down to 70% (adrift) or 30% (foreign).
+    private let opacityFadeDuration: CGFloat = 0.12
+    /// How long a letter takes to be shoved clear of the tail, and how far back that carries it.
+    private let departureDuration: CGFloat = 0.22
+    private let departureSlide: CGFloat = 48
+    /// Speed it keeps once it is clear and back in the field.
+    private let spitSpeed: CGFloat = 90
+    /// Speed the field settles back to once a collision or a break-up has died down.
+    private let floaterDriftSpeed: CGFloat = 46
+    /// Background letters rock slowly, staying between `floaterMinTilt` and `floaterMaxTilt`.
+    private let floaterDriftSpin: CGFloat = 0.35
+    private let floaterMinTilt: CGFloat = 25 * .pi / 180
+    private let floaterMaxTilt: CGFloat = 40 * .pi / 180
+    private let floaterDrag: CGFloat = 1.4
+    private let floaterRestitution: CGFloat = 0.92
+    /// Caps how far a pair can be pushed apart per frame so a pile-up unpacks smoothly.
+    private let maxSeparationPerFrame: CGFloat = 6
+    /// Letters this far outside the camera are left frozen — nothing on screen can touch them.
+    private let floaterActiveMargin: CGFloat = 600
+    /// Playable world in points — many screens across, like slither.io.
+    let worldSize = CGSize(width: 10_000, height: 10_000)
+    var worldCenter: CGPoint {
+        CGPoint(x: worldSize.width * 0.5, y: worldSize.height * 0.5)
+    }
+    var worldRadius: CGFloat {
+        min(worldSize.width, worldSize.height) * 0.5
+    }
+
+    // MARK: Body
+
+    let font: UIFont
+    /// The word to spell out. Its first `seedLength` letters are given away for free.
+    private(set) var word: [Character]
+    private let seedLength: Int
+    /// The chain, head first. Always in reading order, since a letter only joins where it belongs.
+    private var body: [BodyLetter] = []
+    /// Letters that have been eaten but are still travelling down the body to their place.
+    private var swallowing: [Swallowed] = []
+    private var bodyLength: CGFloat = 0
+
+    // MARK: State
+
+    /// Visible screen size. The snake lives in `worldSize`; this is just the camera window.
+    private var viewportSize: CGSize = .zero
+    private var head: CGPoint = .zero
+    private var heading: CGFloat = .pi
+    private var speed: CGFloat = 0
+    /// Polyline of the path the head has taken (oldest → newest). Tip is always the live head.
+    private var trail: [CGPoint] = []
+    /// Heading recorded at each trail sample — used for smooth letter rotation.
+    private var trailHeadings: [CGFloat] = []
+    private var lastTimestamp: TimeInterval?
+
+    /// Target heading from the latest drag. Latches after a brief flick until the snake aligns.
+    @ObservationIgnored
+    var desiredHeading: CGFloat?
+
+    @ObservationIgnored
+    private var boostRequested = false
+    private var boostUntil: TimeInterval = 0
+    private var boostReadyAt: TimeInterval = 0
+
+    /// Drawn every TimelineView tick; ignored by Observation so per-frame updates don't thrash SwiftUI.
+    @ObservationIgnored
+    private(set) var glyphs: [Glyph] = []
+
+    @ObservationIgnored
+    private(set) var floaters: [Floater] = []
+
+    /// Scratch list of the floaters near the camera, reused every frame.
+    @ObservationIgnored
+    private var activeFloaters: [Int] = []
+
+    /// Top-left of the camera in world space. Always centered on the head so the grid keeps scrolling.
+    @ObservationIgnored
+    private(set) var cameraOrigin: CGPoint = .zero
+
+    private(set) var isDead = false
+    /// Banner after a win or a snap; cleared on a fresh run.
+    private(set) var epitaph: String?
+
+    /// Slots of `word` a collected letter has claimed, whether or not it has reached its place yet.
+    private(set) var revealedSlots: Set<Int> = []
+    private(set) var hasWon = false
+
+    /// Multiplier on simulation time. Drops while a hint is on screen so the run crawls.
+    @ObservationIgnored
+    var timeScale: CGFloat = 1
+
+    /// Last prefix length already flagged for an empty decoy set, so the warning fires once.
+    private var loggedEmptyDecoyPrefix: Int?
+
+    init(seedLength: Int = 2, fontSize: CGFloat = 48) {
+        font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
+        let chosen = WordBank.shared.next()
+        word = chosen
+        self.seedLength = min(max(seedLength, 1), chosen.count)
+        resetProgress()
+        spawnFloaters()
+    }
+
+    // MARK: Word
+
+    /// Head is the first seeded letter; every other letter has to be eaten.
+    private func resetProgress() {
+        hasWon = seedLength >= word.count
+        revealedSlots = Set(0 ..< seedLength)
+        swallowing = []
+        body = word.prefix(seedLength).enumerated().map { slot, character in
+            BodyLetter(
+                character: character,
+                slot: slot,
+                width: Self.width(of: character, in: font),
+                offset: 0,
+                bulge: 1,
+                emergence: 1,
+                opacity: LetterMatch.placed.opacity,
+                opacityHold: 0,
+                departure: nil
+            )
+        }
+        rebuildBody()
+        spaceLetters()
+    }
+
+    /// The earliest slot this letter could still fill, or nil once the word has no room left for it.
+    /// A second `n` in "snakespeare" finds nothing, because the only `n` is already claimed.
+    private func claimableSlot(for character: Character) -> Int? {
+        word.indices.first { slot in
+            word[slot] == character && !revealedSlots.contains(slot)
+        }
+    }
+
+    /// Consecutive letters of the intended word collected from the start, ignoring junk on the tail.
+    /// A snake that reads "heam" still has prefix "hea" if `m` never belonged.
+    private var sequentialPrefixLength: Int {
+        var length = 0
+        while length < word.count, revealedSlots.contains(length) {
+            length += 1
+        }
+        return length
+    }
+
+    /// Takes a letter in. It travels down the inside of the chain out of sight, and only shows up
+    /// once it reaches the place it belongs.
+    private func swallow(_ character: Character) {
+        guard !hasWon, !isDead else { return }
+
+        let slot = claimableSlot(for: character)
+        // A letter that cannot sit in the word, eaten when the chain is already at full length,
+        // used to ride down the body before the snap. Collapse as soon as the head meets it.
+        if slot == nil {
+            let staying = body.count(where: { $0.departure == nil }) + swallowing.count + 1
+            if staying >= word.count {
+                die()
+                return
+            }
+        }
+
+        if let slot {
+            revealedSlots.insert(slot)
+        }
+
+        swallowing.append(Swallowed(character: character, slot: slot, travel: 0, passed: 0))
+
+        if revealedSlots.count == word.count {
+            hasWon = true
+            desiredHeading = nil
+            epitaph = GameOverCopy.winLine()
+            WordBank.shared.recordWin(for: word)
+        }
+    }
+
+    /// Re-measures how much trail the chain needs once it has grown. This is the length at rest;
+    /// the spacing actually drawn is redone every frame by `spaceLetters()`.
+    private func rebuildBody() {
+        bodyLength = body.reduce(0) { $0 + $1.width + tracking }
+    }
+
+    /// How big a letter is being drawn: the swell of a swallow squeezing past, and the growth of a
+    /// letter that is still being pushed out of the one ahead of it.
+    private func drawnScale(of letter: BodyLetter) -> CGFloat {
+        let swell = 1 + swallowBulge * sin(.pi * letter.bulge)
+        return swell * Self.easeOut(letter.emergence)
+    }
+
+    /// Spaces the chain by how big each letter is being drawn this instant, so the clear run between
+    /// neighbours never changes: a letter that swells pushes the ones behind it along instead of
+    /// closing on them, and one growing into place opens its own gap. The head stays pinned to the
+    /// mouth, so the snake never loses ground by digesting.
+    private func spaceLetters() {
+        guard !body.isEmpty else { return }
+
+        body[0].offset = body[0].width / 2
+        var edge = body[0].offset + body[0].width * drawnScale(of: body[0]) / 2
+
+        for index in 1 ..< body.count {
+            let half = body[index].width * drawnScale(of: body[index]) / 2
+            let place = edge + tracking + half
+            edge = place + half
+            // A letter being shoved out drifts on past its place without dragging the chain back.
+            let shove = body[index].departure.map { departureSlide * Self.easeOut($0) } ?? 0
+            body[index].offset = place + shove
+        }
+    }
+
+    /// Letters queue by the slot they claim; anything the word can't place sorts behind the lot.
+    private func sortKey(_ letter: BodyLetter) -> Int {
+        letter.slot ?? word.count
+    }
+
+    /// Where a travelling letter belongs in the chain as it stands: behind everything that outranks
+    /// it, ahead of everything it outranks. Equal rank means the newcomer stops in front, so the
+    /// latest mistake rides ahead of the ones already stuck at the tail.
+    private func restingPlace(of letter: Swallowed) -> Int {
+        let key = letter.slot ?? word.count
+        let place = body.firstIndex { sortKey($0) >= key } ?? body.count
+        // Never ahead of the head, which the snake is steering with.
+        return max(place, 1)
+    }
+
+    private func matchOf(_ index: Int) -> LetterMatch {
+        guard let slot = body[index].slot else { return .foreign }
+        let placesAhead = body.indices.count { sortKey(body[$0]) < slot }
+        return slot == placesAhead ? .placed : .adrift
+    }
+
+    private func advanceChain(step: CGFloat) {
+        guard !body.isEmpty else { return }
+
+        for index in body.indices {
+            body[index].bulge = min(1, body[index].bulge + step / swallowBulgeDuration)
+            body[index].emergence = min(1, body[index].emergence + step / emergenceDuration)
+        }
+
+        advanceSwallows(step: step)
+        releaseDepartures(step: step)
+        fadeLetters(step: step)
+        spaceLetters()
+    }
+
+    /// Walks each swallowed letter down the chain a letter at a time. Every letter it squeezes past
+    /// swells and settles again, so from outside all that shows is a lump travelling down the body
+    /// — and then the letter itself, pushed out into the gap where it belongs.
+    private func advanceSwallows(step: CGFloat) {
+        guard !swallowing.isEmpty else { return }
+        var didArrive = false
+        let handoff = 0.5 + swallowScaleDownHandoff * 0.5
+
+        var index = 0
+        while index < swallowing.count {
+            let place = restingPlace(of: swallowing[index])
+
+            if swallowing[index].passed == 0, !body.isEmpty {
+                body[0].bulge = 0
+                swallowing[index].passed = 1
+            }
+
+            while swallowing[index].passed < place {
+                let previous = swallowing[index].passed - 1
+                guard body[previous].bulge >= handoff else { break }
+                body[swallowing[index].passed].bulge = 0
+                swallowing[index].passed += 1
+            }
+
+            swallowing[index].travel = CGFloat(swallowing[index].passed)
+
+            let last = place - 1
+            let previousReady = last < 0 || body[last].bulge >= handoff
+            guard swallowing[index].passed >= place, previousReady else {
+                index += 1
+                continue
+            }
+
+            settle(swallowing.remove(at: index), at: place)
+            didArrive = true
+        }
+
+        if didArrive {
+            rebuildBody()
+        }
+    }
+
+    /// Drops an arrived letter into the chain. It starts with no size at all, tucked against the
+    /// letter ahead, so it grows out into a gap of its own making rather than appearing in one — and
+    /// at full strength, so its standing reads as it fades in.
+    private func settle(_ letter: Swallowed, at place: Int) {
+        body.insert(
+            BodyLetter(
+                character: letter.character,
+                slot: letter.slot,
+                width: Self.width(of: letter.character, in: font),
+                offset: body[place - 1].offset,
+                bulge: 0,
+                emergence: 0,
+                opacity: 1,
+                opacityHold: opacityHoldDuration,
+                departure: nil
+            ),
+            at: place
+        )
+
+        // Anything behind now has one more letter ahead of it to squeeze past.
+        for index in swallowing.indices where swallowing[index].passed >= place {
+            swallowing[index].passed += 1
+            swallowing[index].travel += 1
+        }
+
+        if letter.slot != nil {
+            shoveOutJunk()
+        }
+    }
+
+    /// Every letter that earns a place in the word shoulders one that never belonged out the back.
+    /// The one nearest the tail goes first, since a newer mistake rides ahead of the older ones.
+    private func shoveOutJunk() {
+        guard let index = body.lastIndex(where: { $0.slot == nil && $0.departure == nil }) else { return }
+        body[index].departure = 0
+    }
+
+    /// Slides the shoved letters clear, then hands each one back to the field where it came from.
+    private func releaseDepartures(step: CGFloat) {
+        var didLeave = false
+
+        for index in body.indices.reversed() {
+            guard let departure = body[index].departure else { continue }
+            let moved = departure + step / departureDuration
+            if moved < 1 {
+                body[index].departure = moved
+                continue
+            }
+            spit(body[index], from: index)
+            body.remove(at: index)
+            didLeave = true
+        }
+
+        guard didLeave else { return }
+        // Letters still on their way down have one less to squeeze past.
+        for index in swallowing.indices {
+            swallowing[index].passed = min(swallowing[index].passed, body.count)
+            swallowing[index].travel = CGFloat(swallowing[index].passed)
+        }
+        rebuildBody()
+    }
+
+    /// Puts a letter that has been pushed clear back into the field, still travelling the way it left.
+    private func spit(_ letter: BodyLetter, from index: Int) {
+        guard let exit = index < glyphs.count ? glyphs[index] : glyphs.last else { return }
+        let size = font.pointSize
+
+        // Body glyphs face back down the chain, so a glyph's own angle already points the way out.
+        var castOff = Floater(
+            character: letter.character,
+            position: exit.position,
+            velocity: CGPoint(x: cos(exit.angle) * spitSpeed, y: sin(exit.angle) * spitSpeed),
+            angle: randomFloaterTilt(),
+            spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
+            fontSize: size,
+            radius: radius(for: size),
+            isDebris: true
+        )
+        bounceOffRim(&castOff)
+        floaters.append(castOff)
+    }
+
+    private func fadeLetters(step: CGFloat) {
+        let mostPerFrame = step / opacityFadeDuration
+        for index in body.indices {
+            // Stay at full strength until the letter has grown into place and the hold has run out.
+            if body[index].emergence < 1 {
+                continue
+            }
+            if body[index].opacityHold > 0 {
+                body[index].opacityHold = max(0, body[index].opacityHold - step)
+                continue
+            }
+            // On the way out it comes back up to full, so it hands over to the field without a jump.
+            let target = body[index].departure == nil ? matchOf(index).opacity : 1
+            let difference = target - body[index].opacity
+            body[index].opacity += min(max(difference, -mostPerFrame), mostPerFrame)
+        }
+    }
+
+    // MARK: Lifecycle
+
+    func configure(size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+
+        let isFirstLayout = viewportSize == .zero
+        if size != viewportSize {
+            viewportSize = size
+            updateCamera()
+        }
+
+        if isFirstLayout {
+            reset()
+        }
+    }
+
+    func reset() {
+        guard viewportSize != .zero else { return }
+        isDead = false
+        epitaph = nil
+        desiredHeading = nil
+        lastTimestamp = nil
+        boostRequested = false
+        boostUntil = 0
+        boostReadyAt = 0
+        timeScale = 1
+        speed = cruiseSpeed
+        heading = .pi
+        word = WordBank.shared.next(avoiding: word)
+        loggedEmptyDecoyPrefix = nil
+        resetProgress()
+        // Spawn at the center of the world so the body has room in every direction.
+        head = worldCenter
+        fillTrailBehindHead()
+        updateCamera()
+        layoutGlyphs()
+        // Relayout the whole field each run. Keeping it across retries hollows out
+        // spawn: opening keepout recycles those letters far away, and they never return.
+        spawnFloaters()
+        populateOpeningView()
+        // First view of this run: stamp the mix on (and just around) the camera before anything draws.
+        refreshNearbyFloaterLetters(includingOnScreen: true)
+    }
+
+    /// Typical world spacing of the 2,400-letter field.
+    private var packedFloaterSpacing: CGFloat {
+        let limit = worldRadius - 80
+        let area = CGFloat.pi * limit * limit
+        return sqrt((2 * area) / (CGFloat(floaterCount) * sqrt(3)))
+    }
+
+    /// Radius of the empty corridor around the snake at spawn, including the largest letter.
+    private var openingKeepoutRadius: CGFloat {
+        radius(for: font.pointSize) + radius(for: floaterMaxSize) + floaterGap + openingPathClearance
+    }
+
+    /// Body of the snake, then a line from the mouth out through the opening view along its heading.
+    /// Letters on that strip are swallowed on contact, so spawn has to leave it empty.
+    private func openingKeepoutSegments() -> [(CGPoint, CGPoint)] {
+        var points: [CGPoint] = glyphs.map(\.position)
+        if points.isEmpty {
+            points = [head]
+        }
+        var segments = Array(zip(points, points.dropFirst()))
+        let reach = hypot(viewportSize.width, viewportSize.height)
+        segments.append(
+            (
+                head,
+                CGPoint(
+                    x: head.x + cos(heading) * reach,
+                    y: head.y + sin(heading) * reach
+                )
+            )
+        )
+        return segments
+    }
+
+    private func isInOpeningKeepout(_ point: CGPoint, extra: CGFloat = 0) -> Bool {
+        let limit = openingKeepoutRadius + extra
+        return openingKeepoutSegments().contains { a, b in
+            distance(from: point, toSegment: a, b) < limit
+        }
+    }
+
+    /// Keeps the snake and the heading it starts on empty, then borrows far-away
+    /// letters so only the screen rim has something to swim toward.
+    private func populateOpeningView() {
+        guard viewportSize.width > 0, viewportSize.height > 0, !floaters.isEmpty else { return }
+
+        let view = CGRect(origin: cameraOrigin, size: viewportSize)
+        let visible = view.insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
+        let spacing = openingViewSpacing
+        let jitter = spacing * 0.16
+        let sites = hexSites(
+            in: view.insetBy(dx: 28, dy: 28),
+            spacing: spacing,
+            jitter: jitter
+        ).filter { site in
+            guard !isInOpeningKeepout(site) else { return false }
+            let toEdge = min(
+                site.x - view.minX,
+                view.maxX - site.x,
+                site.y - view.minY,
+                view.maxY - site.y
+            )
+            return toEdge <= openingEdgeBand
+        }
+
+        var used = Set<Int>()
+        var empty: [CGPoint] = []
+        let occupy = spacing * 0.42
+
+        for site in sites {
+            var nearest: Int?
+            var nearestSquared = occupy * occupy
+            for index in floaters.indices where !used.contains(index) {
+                guard !isInOpeningKeepout(floaters[index].position, extra: floaters[index].radius) else {
+                    continue
+                }
+                let dx = floaters[index].position.x - site.x
+                let dy = floaters[index].position.y - site.y
+                let squared = dx * dx + dy * dy
+                if squared < nearestSquared {
+                    nearestSquared = squared
+                    nearest = index
+                }
+            }
+            if let nearest {
+                used.insert(nearest)
+            } else {
+                empty.append(site)
+            }
+        }
+
+        var donors = floaters.indices.filter { !used.contains($0) }
+        donors.sort { a, b in
+            let aBlocking = visible.contains(floaters[a].position)
+                || isInOpeningKeepout(floaters[a].position, extra: floaters[a].radius)
+            let bBlocking = visible.contains(floaters[b].position)
+                || isInOpeningKeepout(floaters[b].position, extra: floaters[b].radius)
+            if aBlocking != bBlocking { return aBlocking && !bBlocking }
+            let aFar = hypot(floaters[a].position.x - head.x, floaters[a].position.y - head.y)
+            let bFar = hypot(floaters[b].position.x - head.x, floaters[b].position.y - head.y)
+            return aFar > bFar
+        }
+
+        for (site, index) in zip(empty, donors) {
+            floaters[index].position = site
+            floaters[index].mixedForPrefixLength = nil
+            used.insert(index)
+        }
+
+        for index in floaters.indices where !used.contains(index) {
+            let onScreen = visible.contains(floaters[index].position)
+            let blocking = isInOpeningKeepout(floaters[index].position, extra: floaters[index].radius)
+            if onScreen || blocking {
+                recycle(index)
+            }
+        }
+    }
+
+    /// Hex lattice points inside `bounds`, each nudged by up to `jitter`.
+    private func hexSites(in bounds: CGRect, spacing: CGFloat, jitter: CGFloat) -> [CGPoint] {
+        guard bounds.width > 0, bounds.height > 0, spacing > 0 else { return [] }
+
+        let rowHeight = spacing * sqrt(3) / 2
+        let rows = Int((bounds.height / rowHeight).rounded(.up)) + 1
+        let cols = Int((bounds.width / spacing).rounded(.up)) + 1
+        var sites: [CGPoint] = []
+        sites.reserveCapacity((rows + 1) * (cols + 1))
+
+        for row in 0...rows {
+            let y = bounds.minY + CGFloat(row) * rowHeight
+            let xShift: CGFloat = row.isMultiple(of: 2) ? 0 : spacing / 2
+            for col in 0...cols {
+                let x = bounds.minX + CGFloat(col) * spacing + xShift
+                let site = CGPoint(
+                    x: x + CGFloat.random(in: -jitter...jitter),
+                    y: y + CGFloat.random(in: -jitter...jitter)
+                )
+                guard bounds.contains(site) else { continue }
+                let dx = site.x - worldCenter.x
+                let dy = site.y - worldCenter.y
+                let limit = worldRadius - 80
+                guard dx * dx + dy * dy <= limit * limit else { continue }
+                sites.append(site)
+            }
+        }
+        return sites
+    }
+
+    func advance(to timestamp: TimeInterval) {
+        guard viewportSize != .zero else { return }
+        guard let last = lastTimestamp else {
+            lastTimestamp = timestamp
+            return
+        }
+        lastTimestamp = timestamp
+
+        // Cap the step so a stall (or a backgrounded app) can't teleport the head.
+        // `timeScale` is applied after the cap so a hint can slow the world without stretching hitch recovery.
+        let step = CGFloat(min(max(timestamp - last, 0), 1.0 / 30.0)) * max(timeScale, 0)
+        guard step > 0 else { return }
+
+        updateFloaters(step: step)
+        guard !isDead else { return }
+
+        // A solved word stops the snake, but the chain keeps settling so it reads back in order.
+        if !hasWon {
+            // Always cruise at a steady speed. Drag direction only steers — never chases a point.
+            // Turn rate stays capped by turnRadius; a latched flick keeps steering until aligned.
+            if let desiredHeading {
+                let turnLimit = min(maxTurnRate, max(speed, cruiseSpeed) / turnRadius) * step
+                let difference = Self.normalizedAngle(desiredHeading - heading)
+                heading += min(max(difference, -turnLimit), turnLimit)
+                if abs(Self.normalizedAngle(desiredHeading - heading)) < 0.02 {
+                    self.desiredHeading = nil
+                }
+            }
+
+            if boostRequested {
+                boostRequested = false
+                if timestamp >= boostReadyAt {
+                    boostUntil = timestamp + boostDuration
+                    boostReadyAt = boostUntil + boostCooldown
+                }
+            }
+
+            let targetSpeed = timestamp < boostUntil ? boostSpeed : cruiseSpeed
+            let speedStep = acceleration * step
+            speed += min(max(targetSpeed - speed, -speedStep), speedStep)
+            speed = max(speed, cruiseSpeed * 0.85)
+
+            head.x += cos(heading) * speed * step
+            head.y += sin(heading) * speed * step
+            updateCamera()
+
+            if isOutOfWorld(head) {
+                die()
+                return
+            }
+
+            updateTrail(with: head)
+        }
+
+        advanceChain(step: step)
+        layoutGlyphs()
+
+        // A letter already being shoved out doesn't count against the chain. So the chain reaches the
+        // length of the word only while everything it holds is staying, and if it isn't spelling the
+        // word by then, it is carrying a letter that never belonged, and it snaps.
+        if !hasWon, body.count(where: { $0.departure == nil }) >= word.count {
+            die()
+        }
+    }
+
+    private func updateCamera() {
+        cameraOrigin = CGPoint(
+            x: head.x - viewportSize.width / 2,
+            y: head.y - viewportSize.height / 2
+        )
+    }
+
+    func tryBoost() {
+        guard !isDead else { return }
+        boostRequested = true
+    }
+
+    // MARK: Death
+
+    private func die() {
+        let snakeLetters = body.count(where: { $0.departure == nil }) + swallowing.count
+        epitaph = GameOverCopy.line(
+            collectedBeyondSeed: max(0, snakeLetters - seedLength),
+            snakeLetters: snakeLetters,
+            remaining: word.count - revealedSlots.count
+        )
+        isDead = true
+        desiredHeading = nil
+        timeScale = 1
+        breakApart()
+        speed = 0
+        glyphs = []
+        trail = []
+        trailHeadings = []
+    }
+
+    /// Snaps the chain on impact: every letter keeps the momentum it had and joins the field.
+    private func breakApart() {
+        guard !glyphs.isEmpty else { return }
+        let impact = max(speed, cruiseSpeed)
+        let letterSize = font.pointSize
+        let letterRadius = radius(for: letterSize)
+        let last = CGFloat(max(glyphs.count - 1, 1))
+
+        for (index, glyph) in glyphs.enumerated() {
+            // The head absorbs the hit; letters further back still carry their travel speed.
+            let share = CGFloat(index) / last
+            let travel = glyph.angle - .pi
+            let launch = impact * (0.3 + 0.55 * share)
+            let sideways = CGFloat.random(in: -0.4...0.4) * impact
+
+            var debris = Floater(
+                character: glyph.character,
+                position: glyph.position,
+                velocity: CGPoint(
+                    x: cos(travel) * launch - sin(travel) * sideways,
+                    y: sin(travel) * launch + cos(travel) * sideways
+                ),
+                angle: randomFloaterTilt(),
+                spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
+                fontSize: letterSize,
+                radius: letterRadius,
+                isDebris: true
+            )
+            bounceOffRim(&debris)
+            floaters.append(debris)
+        }
+    }
+
+    private func isOutOfWorld(_ point: CGPoint) -> Bool {
+        hypot(point.x - worldCenter.x, point.y - worldCenter.y) > worldRadius - edgeInset
+    }
+
+    // MARK: Floaters
+
+    private func radius(for fontSize: CGFloat) -> CGFloat {
+        fontSize * 0.42
+    }
+
+    /// A random lean between 25° and 40°, clockwise or counterclockwise.
+    private func randomFloaterTilt() -> CGFloat {
+        let magnitude = CGFloat.random(in: floaterMinTilt...floaterMaxTilt)
+        return Bool.random() ? magnitude : -magnitude
+    }
+
+    /// Keeps a background letter inside the 25°–40° band on whichever side it already leans.
+    private func clampFloaterTilt(_ floater: inout Floater) {
+        let sign: CGFloat = floater.angle >= 0 ? 1 : -1
+        var magnitude = abs(floater.angle)
+        if magnitude > floaterMaxTilt {
+            magnitude = floaterMaxTilt
+            if floater.spin * sign > 0 {
+                floater.spin = -floater.spin
+            }
+        } else if magnitude < floaterMinTilt {
+            magnitude = floaterMinTilt
+            if floater.spin * sign < 0 {
+                floater.spin = -floater.spin
+            }
+        }
+        floater.angle = sign * magnitude
+    }
+
+    /// Uniform sample inside the arena, held clear of the rim.
+    private func randomWorldPoint() -> CGPoint {
+        let limit = worldRadius - 80
+        let bearing = CGFloat.random(in: 0 ..< (2 * .pi))
+        let distance = sqrt(CGFloat.random(in: 0...1)) * limit
+        return CGPoint(
+            x: worldCenter.x + cos(bearing) * distance,
+            y: worldCenter.y + sin(bearing) * distance
+        )
+    }
+
+    /// Ambient drift handed to a letter when it is scattered or sent back into the world.
+    private func randomDrift() -> CGPoint {
+        let bearing = CGFloat.random(in: 0 ..< (2 * .pi))
+        let speed = CGFloat.random(in: 16...52)
+        return CGPoint(x: cos(bearing) * speed, y: sin(bearing) * speed)
+    }
+
+    /// Lays the field on a jittered hexagonal lattice so coverage is even. Count stays
+    /// at `floaterCount`; the opening camera is filled later by `populateOpeningView()`.
+    private func spawnFloaters() {
+        let limit = worldRadius - 80
+        let spacing = packedFloaterSpacing * 0.98
+        let rowHeight = spacing * sqrt(3) / 2
+        let jitter = spacing * 0.2
+
+        var sites: [CGPoint] = []
+        sites.reserveCapacity(floaterCount + 64)
+
+        let rows = Int((2 * limit / rowHeight).rounded(.up)) + 2
+        let cols = Int((2 * limit / spacing).rounded(.up)) + 2
+        let originX = worldCenter.x - limit
+        let originY = worldCenter.y - limit
+
+        for row in 0...rows {
+            let y = originY + CGFloat(row) * rowHeight
+            let xShift: CGFloat = row.isMultiple(of: 2) ? 0 : spacing / 2
+            for col in 0...cols {
+                let x = originX + CGFloat(col) * spacing + xShift
+                let candidate = CGPoint(
+                    x: x + CGFloat.random(in: -jitter...jitter),
+                    y: y + CGFloat.random(in: -jitter...jitter)
+                )
+                let dx = candidate.x - worldCenter.x
+                let dy = candidate.y - worldCenter.y
+                guard dx * dx + dy * dy <= limit * limit else { continue }
+                sites.append(candidate)
+            }
+        }
+
+        if sites.count > floaterCount {
+            sites.shuffle()
+            sites.removeLast(sites.count - floaterCount)
+        }
+
+        floaters = sites.map { site in
+            let fontSize = CGFloat.random(in: floaterMinSize...floaterMaxSize)
+            return Floater(
+                character: floaterAlphabet.randomElement() ?? "a",
+                position: site,
+                velocity: randomDrift(),
+                angle: randomFloaterTilt(),
+                spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
+                fontSize: fontSize,
+                radius: radius(for: fontSize),
+                isDebris: false
+            )
+        }
+    }
+
+    private func updateFloaters(step: CGFloat) {
+        let window = CGRect(origin: cameraOrigin, size: viewportSize)
+            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
+
+        activeFloaters.removeAll(keepingCapacity: true)
+        for index in floaters.indices where window.contains(floaters[index].position) {
+            activeFloaters.append(index)
+        }
+
+        let decay = exp(-floaterDrag * step)
+        for index in activeFloaters {
+            var floater = floaters[index]
+            floater.position.x += floater.velocity.x * step
+            floater.position.y += floater.velocity.y * step
+            floater.angle += floater.spin * step
+            clampFloaterTilt(&floater)
+
+            // Bleed off impact energy without ever stalling the ambient drift.
+            let speed = hypot(floater.velocity.x, floater.velocity.y)
+            if speed > floaterDriftSpeed {
+                let scale = (floaterDriftSpeed + (speed - floaterDriftSpeed) * decay) / speed
+                floater.velocity.x *= scale
+                floater.velocity.y *= scale
+            }
+            let spin = abs(floater.spin)
+            if spin > floaterDriftSpin {
+                floater.spin *= (floaterDriftSpin + (spin - floaterDriftSpin) * decay) / spin
+            }
+
+            bounceOffRim(&floater)
+            floaters[index] = floater
+        }
+
+        // Eat before shouldering, or the neck would flick a letter away from the mouth.
+        swallowFloaters()
+        shoulderFloatersAside()
+        resolveFloaterCollisions()
+        refreshNearbyFloaterLetters()
+    }
+
+    /// Eating a letter never takes it out of circulation: it drifts back in somewhere off-camera,
+    /// so the world always holds the same letters and every word stays spellable.
+    private func recycle(_ index: Int) {
+        let offCamera = CGRect(origin: cameraOrigin, size: viewportSize)
+            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
+        let wanted = packedFloaterSpacing * 0.5
+
+        var best: CGPoint?
+        var bestClearance: CGFloat = -1
+
+        for _ in 0 ..< 24 {
+            let candidate = randomWorldPoint()
+            guard !offCamera.contains(candidate) else { continue }
+            let clearance = nearestFloaterDistance(to: candidate, ignoring: index)
+            if clearance > bestClearance {
+                bestClearance = clearance
+                best = candidate
+                if clearance >= wanted { break }
+            }
+        }
+
+        floaters[index].position = best ?? randomWorldPoint()
+        // Fresh drift, so it doesn't carry the wake the head just gave it.
+        floaters[index].velocity = randomDrift()
+        floaters[index].spin = CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin)
+        floaters[index].character = floaterAlphabet.randomElement() ?? "a"
+        floaters[index].mixedForPrefixLength = nil
+    }
+
+    /// Distance from `point` to the closest other background letter.
+    private func nearestFloaterDistance(to point: CGPoint, ignoring skip: Int) -> CGFloat {
+        var nearest = CGFloat.greatestFiniteMagnitude
+        for index in floaters.indices where index != skip {
+            let dx = floaters[index].position.x - point.x
+            let dy = floaters[index].position.y - point.y
+            let squared = dx * dx + dy * dy
+            if squared < nearest {
+                nearest = squared
+            }
+        }
+        return sqrt(nearest)
+    }
+
+    /// Restamps letters in the ring around the camera. Anything already on (or peeking into) the
+    /// screen is left alone, so the player never sees a glyph change in place.
+    private func refreshNearbyFloaterLetters(includingOnScreen: Bool = false) {
+        guard viewportSize != .zero else { return }
+
+        let prefixLength = sequentialPrefixLength
+        let frozen = includingOnScreen
+            ? CGRect.null
+            : CGRect(origin: cameraOrigin, size: viewportSize)
+                .insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
+        let nearby = CGRect(origin: cameraOrigin, size: viewportSize)
+            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
+        let correct = prefixLength < word.count ? word[prefixLength] : nil
+        let decoys = lexicon.decoyLetters(
+            after: word.prefix(prefixLength),
+            excluding: correct
+        )
+        #if DEBUG
+        if decoys.isEmpty, prefixLength < word.count, loggedEmptyDecoyPrefix != prefixLength {
+            loggedEmptyDecoyPrefix = prefixLength
+            let shown = String(word.prefix(prefixLength))
+            print("Snakespeare: decoys ran out for '\(String(word))' at prefix '\(shown)'")
+        }
+        #endif
+
+        for index in floaters.indices {
+            guard !floaters[index].isDebris else { continue }
+            let position = floaters[index].position
+            if frozen.contains(position) { continue }
+            if nearby.contains(position) {
+                if floaters[index].mixedForPrefixLength != prefixLength {
+                    floaters[index].character = mixCharacter(correct: correct, decoys: decoys)
+                    floaters[index].mixedForPrefixLength = prefixLength
+                }
+            } else if floaters[index].mixedForPrefixLength != nil {
+                floaters[index].mixedForPrefixLength = nil
+            }
+        }
+    }
+
+    /// 25% the next letter of the intended word, 30% a letter that continues a different word,
+    /// 45% noise. With no decoys, the bait share folds into noise.
+    private func mixCharacter(correct: Character?, decoys: [Character]) -> Character {
+        let roll = Double.random(in: 0 ..< 1)
+        if let correct, roll < mixCorrectShare {
+            return correct
+        }
+        if roll < mixCorrectShare + mixDecoyShare, let decoy = decoys.randomElement() {
+            return decoy
+        }
+
+        var blocked = Set(decoys)
+        if let correct { blocked.insert(correct) }
+        let noise = floaterAlphabet.filter { !blocked.contains($0) }
+        return (noise.isEmpty ? floaterAlphabet : noise).randomElement() ?? "a"
+    }
+
+    /// The head is the only mouth: letters it touches join the chain, everything else gets shouldered aside.
+    private func swallowFloaters() {
+        guard !isDead, !hasWon, let mouth = glyphs.first else { return }
+        let mouthRadius = radius(for: font.pointSize) + floaterGap + mouthReach
+
+        var eaten: [(index: Int, squaredDistance: CGFloat)] = []
+        for index in activeFloaters {
+            let floater = floaters[index]
+            let dx = floater.position.x - mouth.position.x
+            let dy = floater.position.y - mouth.position.y
+            let minimum = mouthRadius + floater.radius
+            let squared = dx * dx + dy * dy
+            if squared < minimum * minimum {
+                eaten.append((index, squared))
+            }
+        }
+        guard !eaten.isEmpty else { return }
+
+        // Nearest first, so a letter cluster is scored in the order the head actually met it.
+        eaten.sort { $0.squaredDistance < $1.squaredDistance }
+        for morsel in eaten {
+            // Letters still travelling down the body count against the limit; they are already eaten.
+            guard !hasWon, !isDead, body.count + swallowing.count < word.count else { break }
+            swallow(floaters[morsel.index].character)
+            // Leave the letter that ended the run where it was hit, so it doesn't vanish before the snap.
+            guard !isDead else { break }
+            recycle(morsel.index)
+        }
+    }
+
+    /// The body nudges letters out of its path, so nothing is ever drawn on top of the snake.
+    private func shoulderFloatersAside() {
+        guard !glyphs.isEmpty else { return }
+        let bodyRadius = radius(for: font.pointSize)
+
+        for index in activeFloaters {
+            var floater = floaters[index]
+            // Skip the head — it collects instead of repelling.
+            for glyph in glyphs.dropFirst() {
+                let dx = floater.position.x - glyph.position.x
+                let dy = floater.position.y - glyph.position.y
+                let minimum = bodyRadius + floater.radius + floaterGap
+                let squared = dx * dx + dy * dy
+                guard squared < minimum * minimum else { continue }
+
+                let distance = max(sqrt(squared), 0.0001)
+                let nx = dx / distance
+                let ny = dy / distance
+                let push = min(minimum - distance, maxSeparationPerFrame)
+                floater.position.x += nx * push
+                floater.position.y += ny * push
+
+                // Carry a little of the body's momentum so it glides clear instead of snapping.
+                let along = floater.velocity.x * nx + floater.velocity.y * ny
+                let wake = speed * 0.45
+                if along < wake {
+                    floater.velocity.x += nx * (wake - along) * 0.25
+                    floater.velocity.y += ny * (wake - along) * 0.25
+                }
+            }
+            bounceOffRim(&floater)
+            floaters[index] = floater
+        }
+    }
+
+    private func bounceOffRim(_ floater: inout Floater) {
+        let limit = worldRadius - edgeInset - floater.radius
+        let dx = floater.position.x - worldCenter.x
+        let dy = floater.position.y - worldCenter.y
+        let distance = hypot(dx, dy)
+        guard distance > limit, distance > 0.0001 else { return }
+
+        let nx = dx / distance
+        let ny = dy / distance
+        floater.position.x = worldCenter.x + nx * limit
+        floater.position.y = worldCenter.y + ny * limit
+
+        let alongNormal = floater.velocity.x * nx + floater.velocity.y * ny
+        guard alongNormal > 0 else { return }
+        floater.velocity.x -= (1 + floaterRestitution) * alongNormal * nx
+        floater.velocity.y -= (1 + floaterRestitution) * alongNormal * ny
+        // Glancing contact adds spin; tilt is still capped to 25°–40°.
+        let alongTangent = -floater.velocity.x * ny + floater.velocity.y * nx
+        floater.spin += alongTangent * 0.0016
+    }
+
+    /// Elastic pass over the on-screen letters. Mass scales with area, so big letters shove small ones.
+    private func resolveFloaterCollisions() {
+        guard activeFloaters.count > 1 else { return }
+
+        for i in 0 ..< (activeFloaters.count - 1) {
+            let a = activeFloaters[i]
+            for j in (i + 1) ..< activeFloaters.count {
+                let b = activeFloaters[j]
+                var first = floaters[a]
+                var second = floaters[b]
+
+                let dx = second.position.x - first.position.x
+                let dy = second.position.y - first.position.y
+                let minimum = first.radius + second.radius + floaterGap
+                let squared = dx * dx + dy * dy
+                guard squared < minimum * minimum else { continue }
+
+                let distance = max(sqrt(squared), 0.0001)
+                let nx = dx / distance
+                let ny = dy / distance
+                let massA = first.fontSize * first.fontSize
+                let massB = second.fontSize * second.fontSize
+                let total = massA + massB
+
+                let push = min(minimum - distance, maxSeparationPerFrame)
+                first.position.x -= nx * push * (massB / total)
+                first.position.y -= ny * push * (massB / total)
+                second.position.x += nx * push * (massA / total)
+                second.position.y += ny * push * (massA / total)
+
+                let relativeX = second.velocity.x - first.velocity.x
+                let relativeY = second.velocity.y - first.velocity.y
+                let closing = relativeX * nx + relativeY * ny
+                if closing < 0 {
+                    let impulse = -(1 + floaterRestitution) * closing / total
+                    first.velocity.x -= impulse * massB * nx
+                    first.velocity.y -= impulse * massB * ny
+                    second.velocity.x += impulse * massA * nx
+                    second.velocity.y += impulse * massA * ny
+
+                    // Off-centre hits trade a little angular momentum.
+                    let alongTangent = -relativeX * ny + relativeY * nx
+                    first.spin -= alongTangent * 0.0025
+                    second.spin += alongTangent * 0.0025
+                }
+
+                floaters[a] = first
+                floaters[b] = second
+            }
+        }
+    }
+
+    // MARK: Trail
+
+    /// Lays the body out behind the head as a gentle wave so the whole word is visible at spawn.
+    private func fillTrailBehindHead() {
+        let length = bodyLength + 40
+        let wavelength: CGFloat = 280
+        let swing: CGFloat = 0.9
+
+        var points: [CGPoint] = []
+        var headings: [CGFloat] = []
+        var point = head
+        var travelled: CGFloat = 0
+
+        // Tip first (will reverse at the end).
+        points.append(point)
+        headings.append(heading)
+
+        while travelled < length {
+            travelled += trailSampleSpacing
+            let angle = heading + swing * sin(2 * .pi * travelled / wavelength)
+            point.x -= cos(angle) * trailSampleSpacing
+            point.y -= sin(angle) * trailSampleSpacing
+            points.append(point)
+            headings.append(angle)
+        }
+
+        trail = points.reversed()
+        trailHeadings = headings.reversed()
+    }
+
+    /// Keeps the trail tip glued to the live head every frame (no discrete snapping),
+    /// and commits a new sample only once the open segment reaches `trailSampleSpacing`.
+    private func updateTrail(with point: CGPoint) {
+        if trail.isEmpty {
+            trail = [point]
+            trailHeadings = [heading]
+            return
+        }
+
+        let tipIndex = trail.count - 1
+        if tipIndex == 0 {
+            let dist = hypot(point.x - trail[0].x, point.y - trail[0].y)
+            if dist < trailSampleSpacing {
+                trail[0] = point
+                trailHeadings[0] = heading
+            } else {
+                trail.append(point)
+                trailHeadings.append(heading)
+            }
+            return
+        }
+
+        let prev = trail[tipIndex - 1]
+        let committedLength = hypot(trail[tipIndex].x - prev.x, trail[tipIndex].y - prev.y)
+
+        if committedLength < trailSampleSpacing {
+            // Still forming the current segment — slide the tip to the live head.
+            trail[tipIndex] = point
+            trailHeadings[tipIndex] = heading
+        } else {
+            // Segment is long enough; freeze it and open a new tip at the head.
+            trail.append(point)
+            trailHeadings.append(heading)
+        }
+
+        trimTrail()
+    }
+
+    private func trimTrail() {
+        let keep = bodyLength + 40
+        var length: CGFloat = 0
+        var cut = 0
+        var index = trail.count - 1
+        while index > 0 {
+            let a = trail[index]
+            let b = trail[index - 1]
+            length += hypot(a.x - b.x, a.y - b.y)
+            if length > keep {
+                cut = index - 1
+                break
+            }
+            index -= 1
+        }
+        if cut > 0 {
+            trail.removeFirst(cut)
+            trailHeadings.removeFirst(cut)
+        }
+    }
+
+    // MARK: Layout
+
+    /// Walks the trail from the head backwards, dropping a glyph at each letter's current offset.
+    private func layoutGlyphs() {
+        guard trail.count >= 2, trail.count == trailHeadings.count, !body.isEmpty else { return }
+
+        // A letter emerging starts out on top of the one ahead of it, so visit the body by distance
+        // rather than by order. Ties break toward the front, keeping the head first for the mouth.
+        let order = body.indices.sorted { (body[$0].offset, $0) < (body[$1].offset, $1) }
+
+        var result: [Glyph] = []
+        result.reserveCapacity(order.count)
+
+        var index = trail.count - 1
+        var walked: CGFloat = 0
+        var cursor = 0
+        var forward = CGPoint(x: cos(heading), y: sin(heading))
+
+        while cursor < order.count, index > 0 {
+            let near = trail[index]
+            let far = trail[index - 1]
+            let dx = near.x - far.x
+            let dy = near.y - far.y
+            let segment = hypot(dx, dy)
+
+            if segment > 0.0001 {
+                forward = CGPoint(x: dx / segment, y: dy / segment)
+                let headingNear = trailHeadings[index]
+                let headingFar = trailHeadings[index - 1]
+
+                while cursor < order.count, body[order[cursor]].offset <= walked + segment {
+                    let t = (body[order[cursor]].offset - walked) / segment
+                    // Face letters toward the tail so "snakespeare" reads head → tail.
+                    let travelAngle = Self.lerpAngle(headingNear, headingFar, t)
+                    result.append(
+                        glyph(
+                            at: order[cursor],
+                            position: CGPoint(x: near.x - dx * t, y: near.y - dy * t),
+                            angle: travelAngle + .pi
+                        )
+                    )
+                    cursor += 1
+                }
+                walked += segment
+            }
+            index -= 1
+        }
+
+        if cursor < order.count, let tail = trail.first {
+            let travelAngle = trailHeadings.first ?? atan2(forward.y, forward.x)
+            while cursor < order.count {
+                let back = body[order[cursor]].offset - walked
+                result.append(
+                    glyph(
+                        at: order[cursor],
+                        position: CGPoint(x: tail.x - forward.x * back, y: tail.y - forward.y * back),
+                        angle: travelAngle + .pi
+                    )
+                )
+                cursor += 1
+            }
+        }
+
+        glyphs = result
+    }
+
+    private func glyph(at index: Int, position: CGPoint, angle: CGFloat) -> Glyph {
+        let letter = body[index]
+        return Glyph(
+            character: letter.character,
+            position: position,
+            angle: angle,
+            opacity: letter.opacity,
+            scale: drawnScale(of: letter)
+        )
+    }
+
+    // MARK: Helpers
+
+    private static func width(of character: Character, in font: UIFont) -> CGFloat {
+        (String(character) as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    private static func normalizedAngle(_ angle: CGFloat) -> CGFloat {
+        atan2(sin(angle), cos(angle))
+    }
+
+    /// Cubic ease-out: quick off the mark, gentle into place.
+    private static func easeOut(_ t: CGFloat) -> CGFloat {
+        let clamped = min(max(t, 0), 1)
+        return 1 - pow(1 - clamped, 3)
+    }
+
+    /// Shortest-path interpolation between two angles.
+    private static func lerpAngle(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + normalizedAngle(b - a) * t
+    }
+
+    private func distance(from point: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let abx = b.x - a.x
+        let aby = b.y - a.y
+        let lengthSquared = abx * abx + aby * aby
+        guard lengthSquared > 0.0001 else {
+            return hypot(point.x - a.x, point.y - a.y)
+        }
+        let t = min(max(((point.x - a.x) * abx + (point.y - a.y) * aby) / lengthSquared, 0), 1)
+        return hypot(point.x - (a.x + t * abx), point.y - (a.y + t * aby))
+    }
+}
