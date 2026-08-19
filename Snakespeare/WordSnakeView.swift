@@ -69,10 +69,7 @@ struct WordSnakeView: View {
 
             VStack {
                 HStack(spacing: 8) {
-                    // Same width as the real button, so the slots stay screen-centered.
-                    hintButton
-                        .hidden()
-                        .accessibilityHidden(true)
+                    purgeButton
                     progressBoard
                         .allowsHitTesting(false)
                     hintButton
@@ -152,6 +149,24 @@ struct WordSnakeView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: engine.revealedSlots)
+    }
+
+    private var purgeButton: some View {
+        Button(action: { engine.tryPurge() }) {
+            Image("puke")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .background(Color.white.opacity(0.001))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isPlaying || !engine.canPurge)
+        .opacity(isPlaying && engine.canPurge ? 1 : 0.28)
+        .accessibilityLabel("Purge")
     }
 
     private var hintButton: some View {
@@ -276,6 +291,7 @@ struct WordSnakeView: View {
             }
 
             var layer = context
+            layer.opacity = Double(floater.opacity)
             layer.translateBy(x: floater.position.x, y: floater.position.y)
             layer.rotate(by: .radians(Double(floater.angle)))
             layer.draw(text, at: .zero, anchor: .center)

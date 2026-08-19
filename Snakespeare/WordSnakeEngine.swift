@@ -61,6 +61,10 @@ final class WordSnakeEngine {
         /// Nil while the letter is staying. Once a correct letter shoves it out, 0...1 as it slides
         /// clear of the tail on its way back to the field.
         var departure: CGFloat?
+        /// The oldest incorrect letter, waiting for the swallow-swell to reach the tail.
+        var isPurging: Bool = false
+        /// Same swell as `bulge`, used by a purge wave. Rests at 1.
+        var purgePulse: CGFloat = 1
     }
 
     /// A swallowed letter working its way down the inside of the chain. Nothing is drawn for it —
@@ -86,6 +90,10 @@ final class WordSnakeEngine {
         var isDebris: Bool
         /// Sequential prefix length this letter was mixed for. Nil out in the far field.
         var mixedForPrefixLength: Int? = nil
+        /// Seconds a freshly spat letter is ignored by the mouth, so a puke isn't swallowed again.
+        var swallowGrace: CGFloat = 0
+        /// Field letters sit at 1; a purged letter is drawn at 70% until it is recycled.
+        var opacity: CGFloat = 1
     }
 
     // MARK: Tuning
@@ -130,6 +138,14 @@ final class WordSnakeEngine {
     private let swallowScaleDownHandoff: CGFloat = 0.75
     /// Scale-up and slide-out of a letter that has just landed in the chain.
     private let emergenceDuration: CGFloat = 0.06
+    /// Swallow swell reused for a purge, sped up and started from mid-chain.
+    private let purgeBulgeDuration: CGFloat = 0.09
+    /// How hard a purged letter is thrown off the tail.
+    private let purgeSpitSpeed: CGFloat = 160
+    /// Time the mouth ignores a letter it just spat.
+    private let purgeSwallowGrace: CGFloat = 1
+    /// Opacity of a letter after it has been purged, matching an adrift body letter.
+    private let purgeLetterOpacity: CGFloat = 0.7
     /// How long a landed letter stays at full strength after it has finished growing into place.
     private let opacityHoldDuration: CGFloat = 0.08
     /// Time a letter then takes to fade from 100% down to 70% (adrift) or 30% (foreign).
@@ -216,6 +232,10 @@ final class WordSnakeEngine {
     /// Slots of `word` a collected letter has claimed, whether or not it has reached its place yet.
     private(set) var revealedSlots: Set<Int> = []
     private(set) var hasWon = false
+    /// True while a settled incorrect letter can be spat. Drives the purge button.
+    private(set) var canPurge = false
+    /// Index of the swell currently travelling from mid-chain toward the tail.
+    private var purgeWaveIndex: Int?
 
     /// Multiplier on simulation time. Drops while a hint is on screen so the run crawls.
     @ObservationIgnored
@@ -240,6 +260,7 @@ final class WordSnakeEngine {
         hasWon = seedLength >= word.count
         revealedSlots = Set(0 ..< seedLength)
         swallowing = []
+        purgeWaveIndex = nil
         body = word.prefix(seedLength).enumerated().map { slot, character in
             BodyLetter(
                 character: character,
@@ -255,6 +276,7 @@ final class WordSnakeEngine {
         }
         rebuildBody()
         spaceLetters()
+        refreshCanPurge()
     }
 
     /// The earliest slot this letter could still fill, or nil once the word has no room left for it.
@@ -263,6 +285,11 @@ final class WordSnakeEngine {
         word.indices.first { slot in
             word[slot] == character && !revealedSlots.contains(slot)
         }
+    }
+
+    /// Letters still committed to the chain. A letter already leaving — shoved or purged — is not.
+    private var stayingCount: Int {
+        body.count(where: { $0.departure == nil && !$0.isPurging })
     }
 
     /// Consecutive letters of the intended word collected from the start, ignoring junk on the tail.
@@ -284,7 +311,7 @@ final class WordSnakeEngine {
         // A letter that cannot sit in the word, eaten when the chain is already at full length,
         // used to ride down the body before the snap. Collapse as soon as the head meets it.
         if slot == nil {
-            let staying = body.count(where: { $0.departure == nil }) + swallowing.count + 1
+            let staying = stayingCount + swallowing.count + 1
             if staying >= word.count {
                 die()
                 return
@@ -296,6 +323,7 @@ final class WordSnakeEngine {
         }
 
         swallowing.append(Swallowed(character: character, slot: slot, travel: 0, passed: 0))
+        refreshCanPurge()
 
         if revealedSlots.count == word.count {
             hasWon = true
@@ -311,10 +339,13 @@ final class WordSnakeEngine {
         bodyLength = body.reduce(0) { $0 + $1.width + tracking }
     }
 
-    /// How big a letter is being drawn: the swell of a swallow squeezing past, and the growth of a
-    /// letter that is still being pushed out of the one ahead of it.
+    /// How big a letter is being drawn: the swell of a swallow squeezing past, the growth of a
+    /// letter that is still being pushed out of the one ahead of it, and a purge wave using the
+    /// same swell.
     private func drawnScale(of letter: BodyLetter) -> CGFloat {
-        let swell = 1 + swallowBulge * sin(.pi * letter.bulge)
+        let swallow = sin(.pi * letter.bulge)
+        let purge = sin(.pi * letter.purgePulse)
+        let swell = 1 + swallowBulge * max(swallow, purge)
         return swell * Self.easeOut(letter.emergence)
     }
 
@@ -365,12 +396,15 @@ final class WordSnakeEngine {
         for index in body.indices {
             body[index].bulge = min(1, body[index].bulge + step / swallowBulgeDuration)
             body[index].emergence = min(1, body[index].emergence + step / emergenceDuration)
+            body[index].purgePulse = min(1, body[index].purgePulse + step / purgeBulgeDuration)
         }
 
         advanceSwallows(step: step)
         releaseDepartures(step: step)
+        advancePurge()
         fadeLetters(step: step)
         spaceLetters()
+        refreshCanPurge()
     }
 
     /// Walks each swallowed letter down the chain a letter at a time. Every letter it squeezes past
@@ -439,6 +473,9 @@ final class WordSnakeEngine {
             swallowing[index].passed += 1
             swallowing[index].travel += 1
         }
+        if let wave = purgeWaveIndex, place <= wave {
+            purgeWaveIndex = wave + 1
+        }
 
         if letter.slot != nil {
             shoveOutJunk()
@@ -448,7 +485,7 @@ final class WordSnakeEngine {
     /// Every letter that earns a place in the word shoulders one that never belonged out the back.
     /// The one nearest the tail goes first, since a newer mistake rides ahead of the older ones.
     private func shoveOutJunk() {
-        guard let index = body.lastIndex(where: { $0.slot == nil && $0.departure == nil }) else { return }
+        guard let index = body.lastIndex(where: { $0.slot == nil && $0.departure == nil && !$0.isPurging }) else { return }
         body[index].departure = 0
     }
 
@@ -492,6 +529,85 @@ final class WordSnakeEngine {
             fontSize: size,
             radius: radius(for: size),
             isDebris: true
+        )
+        bounceOffRim(&castOff)
+        floaters.append(castOff)
+    }
+
+    /// Oldest incorrect letter still on the chain — the first one the snake picked up,
+    /// sitting at the tail behind every newer mistake.
+    private var firstPurgeableIndex: Int? {
+        body.lastIndex { $0.slot == nil && $0.departure == nil && !$0.isPurging }
+    }
+
+    /// Starts a swallow-swell from mid-chain toward the tail, then drops that one letter off the back.
+    func tryPurge() {
+        guard !isDead, !hasWon else { return }
+        guard purgeWaveIndex == nil else { return }
+        guard let target = firstPurgeableIndex else { return }
+        body[target].isPurging = true
+        let start = min(body.count / 2, target)
+        body[start].purgePulse = 0
+        purgeWaveIndex = start
+        refreshCanPurge()
+    }
+
+    private func refreshCanPurge() {
+        let next = !isDead && !hasWon
+            && firstPurgeableIndex != nil
+            && purgeWaveIndex == nil
+        if canPurge != next {
+            canPurge = next
+        }
+    }
+
+    /// Same lump as a swallow, but it begins at the middle of the snake and runs to the tail, fast.
+    private func advancePurge() {
+        guard var wave = purgeWaveIndex else { return }
+        guard let target = body.lastIndex(where: { $0.isPurging }) else {
+            purgeWaveIndex = nil
+            return
+        }
+        wave = min(wave, target)
+        let handoff = 0.5 + swallowScaleDownHandoff * 0.5
+
+        while wave < target {
+            guard body[wave].purgePulse >= handoff else { break }
+            wave += 1
+            body[wave].purgePulse = 0
+        }
+        purgeWaveIndex = wave
+
+        guard wave >= target, body[target].purgePulse >= 0.95 else { return }
+        finishPurge(at: target)
+    }
+
+    private func finishPurge(at index: Int) {
+        ejectFromTail(body[index], at: index)
+        body.remove(at: index)
+        for swallowIndex in swallowing.indices {
+            swallowing[swallowIndex].passed = min(swallowing[swallowIndex].passed, body.count)
+            swallowing[swallowIndex].travel = CGFloat(swallowing[swallowIndex].passed)
+        }
+        rebuildBody()
+        purgeWaveIndex = nil
+    }
+
+    /// Hands the tail letter back to the field, still travelling the way it was facing — out the back.
+    private func ejectFromTail(_ letter: BodyLetter, at index: Int) {
+        guard let exit = index < glyphs.count ? glyphs[index] : glyphs.last else { return }
+        let size = font.pointSize
+        var castOff = Floater(
+            character: letter.character,
+            position: exit.position,
+            velocity: CGPoint(x: cos(exit.angle) * purgeSpitSpeed, y: sin(exit.angle) * purgeSpitSpeed),
+            angle: randomFloaterTilt(),
+            spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
+            fontSize: size,
+            radius: radius(for: size),
+            isDebris: true,
+            swallowGrace: purgeSwallowGrace,
+            opacity: purgeLetterOpacity
         )
         bounceOffRim(&castOff)
         floaters.append(castOff)
@@ -766,7 +882,7 @@ final class WordSnakeEngine {
         // A letter already being shoved out doesn't count against the chain. So the chain reaches the
         // length of the word only while everything it holds is staying, and if it isn't spelling the
         // word by then, it is carrying a letter that never belonged, and it snaps.
-        if !hasWon, body.count(where: { $0.departure == nil }) >= word.count {
+        if !hasWon, stayingCount >= word.count {
             die()
         }
     }
@@ -795,6 +911,8 @@ final class WordSnakeEngine {
         isDead = true
         desiredHeading = nil
         timeScale = 1
+        canPurge = false
+        purgeWaveIndex = nil
         breakApart()
         speed = 0
         glyphs = []
@@ -951,6 +1069,9 @@ final class WordSnakeEngine {
         let decay = exp(-floaterDrag * step)
         for index in activeFloaters {
             var floater = floaters[index]
+            if floater.swallowGrace > 0 {
+                floater.swallowGrace = max(0, floater.swallowGrace - step)
+            }
             floater.position.x += floater.velocity.x * step
             floater.position.y += floater.velocity.y * step
             floater.angle += floater.spin * step
@@ -1006,6 +1127,9 @@ final class WordSnakeEngine {
         floaters[index].spin = CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin)
         floaters[index].character = floaterAlphabet.randomElement() ?? "a"
         floaters[index].mixedForPrefixLength = nil
+        floaters[index].swallowGrace = 0
+        floaters[index].opacity = 1
+        floaters[index].isDebris = false
     }
 
     /// Distance from `point` to the closest other background letter.
@@ -1087,6 +1211,7 @@ final class WordSnakeEngine {
         var eaten: [(index: Int, squaredDistance: CGFloat)] = []
         for index in activeFloaters {
             let floater = floaters[index]
+            guard floater.swallowGrace <= 0 else { continue }
             let dx = floater.position.x - mouth.position.x
             let dy = floater.position.y - mouth.position.y
             let minimum = mouthRadius + floater.radius
@@ -1116,6 +1241,7 @@ final class WordSnakeEngine {
 
         for index in activeFloaters {
             var floater = floaters[index]
+            if floater.swallowGrace > 0 { continue }
             // Skip the head — it collects instead of repelling.
             for glyph in glyphs.dropFirst() {
                 let dx = floater.position.x - glyph.position.x

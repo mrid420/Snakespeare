@@ -81,20 +81,33 @@ enum GameOverCopy {
         return line
     }
 
-    /// Puts each sentence on its own line so a follow-up never runs on after a `.`, `!`, or `?`.
+    /// Puts each sentence on its own line. A comma also breaks, but only when the
+    /// clause before it already has at least three words.
     private static func breakingSentences(_ text: String) -> String {
         var lines: [String] = []
         var current = ""
         for character in text {
             current.append(character)
+            let shouldBreak: Bool
             if ".!?".contains(character) {
-                let trimmed = current.trimmingCharacters(in: .whitespaces)
-                if !trimmed.isEmpty { lines.append(trimmed) }
-                current = ""
+                shouldBreak = true
+            } else if character == "," {
+                let clause = current.dropLast().trimmingCharacters(in: .whitespaces)
+                shouldBreak = wordCount(clause) >= 3
+            } else {
+                shouldBreak = false
             }
+            guard shouldBreak else { continue }
+            let trimmed = current.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { lines.append(trimmed) }
+            current = ""
         }
         let leftover = current.trimmingCharacters(in: .whitespaces)
         if !leftover.isEmpty { lines.append(leftover) }
         return lines.joined(separator: "\n")
+    }
+
+    private static func wordCount(_ text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
     }
 }
