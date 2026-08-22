@@ -13,11 +13,14 @@ import UIKit
 struct TouchControlOverlay: UIViewRepresentable {
     /// Crashed or solved — either way the next tap starts a fresh run.
     var isGameOver: Bool
+    /// Frozen overlay — swallows steering so a resume tap cannot flick the snake.
+    var isPaused: Bool
     var onSteer: (CGFloat) -> Void
     var onBoost: () -> Void
     var onRetry: () -> Void
     /// Any play-area touch: tap or drag. Used to drop a live hint and leave slow-mo.
     var onPlayTouch: () -> Void
+    var onResume: () -> Void
 
     func makeUIView(context: Context) -> TouchControlView {
         let view = TouchControlView()
@@ -25,7 +28,9 @@ struct TouchControlOverlay: UIViewRepresentable {
         view.onBoost = onBoost
         view.onRetry = onRetry
         view.onPlayTouch = onPlayTouch
+        view.onResume = onResume
         view.isGameOver = isGameOver
+        view.isPaused = isPaused
         return view
     }
 
@@ -34,7 +39,9 @@ struct TouchControlOverlay: UIViewRepresentable {
         uiView.onBoost = onBoost
         uiView.onRetry = onRetry
         uiView.onPlayTouch = onPlayTouch
+        uiView.onResume = onResume
         uiView.isGameOver = isGameOver
+        uiView.isPaused = isPaused
     }
 }
 
@@ -43,12 +50,14 @@ final class TouchControlView: UIView {
     var onBoost: (() -> Void)?
     var onRetry: (() -> Void)?
     var onPlayTouch: (() -> Void)?
+    var onResume: (() -> Void)?
     var isGameOver = false
+    var isPaused = false
 
     /// Finger must move at least this far from touch-down before steering engages.
     private let deadZone: CGFloat = 2
     private let doubleTapWindow: TimeInterval = 0.28
-    /// Top strip for the hint button / progress HUD. Hits here are left for SwiftUI.
+    /// Top strip for the HUD (purge, word, hint) and the pause control above it. Hits here are left for SwiftUI.
     private let hudPassthroughHeight: CGFloat = 110
     private var joystickOrigin: CGPoint?
     private var didDrag = false
@@ -85,6 +94,12 @@ final class TouchControlView: UIView {
             return
         }
 
+        if isPaused {
+            onResume?()
+            joystickOrigin = nil
+            return
+        }
+
         onPlayTouch?()
 
         let point = touch.location(in: self)
@@ -99,7 +114,7 @@ final class TouchControlView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard !isGameOver, let origin = joystickOrigin, let touch = touches.first else { return }
+        guard !isGameOver, !isPaused, let origin = joystickOrigin, let touch = touches.first else { return }
         // Coalesced samples keep steering fluid on ProMotion / high touch rates.
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         if let latest = samples.last {
@@ -121,7 +136,7 @@ final class TouchControlView: UIView {
 
     private func finish(_ touches: Set<UITouch>) {
         defer { joystickOrigin = nil }
-        guard !isGameOver, let origin = joystickOrigin, let touch = touches.first else { return }
+        guard !isGameOver, !isPaused, let origin = joystickOrigin, let touch = touches.first else { return }
         let point = touch.location(in: self)
         if didDrag || hypot(point.x - origin.x, point.y - origin.y) >= deadZone {
             lastTapTime = 0

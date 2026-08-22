@@ -121,8 +121,8 @@ final class WordSnakeEngine {
     private let openingPathClearance: CGFloat = 56
     private let floaterAlphabet = Array("abcdefghijklmnopqrstuvwxyz")
     /// Nearby field mix: intended next letter, bait that continues a different word, and noise.
-    private let mixCorrectShare = 0.25
-    private let mixDecoyShare = 0.30
+    private let mixCorrectShare = 0.10
+    private let mixDecoyShare = 0.45
     private let lexicon = WordLexicon.bundled
     private let floaterMinSize: CGFloat = 30
     private let floaterMaxSize: CGFloat = 60
@@ -179,7 +179,7 @@ final class WordSnakeEngine {
     // MARK: Body
 
     let font: UIFont
-    /// The word to spell out. Its first `seedLength` letters are given away for free.
+    /// The word to spell out. Its first letter is given away for free.
     private(set) var word: [Character]
     private let seedLength: Int
     /// The chain, head first. Always in reading order, since a letter only joins where it belongs.
@@ -244,7 +244,7 @@ final class WordSnakeEngine {
     /// Last prefix length already flagged for an empty decoy set, so the warning fires once.
     private var loggedEmptyDecoyPrefix: Int?
 
-    init(word: [Character]? = nil, seedLength: Int = 2, fontSize: CGFloat = 48) {
+    init(word: [Character]? = nil, seedLength: Int = 1, fontSize: CGFloat = 48) {
         font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
         let chosen = word ?? WordBank.shared.next()
         self.word = chosen
@@ -255,7 +255,7 @@ final class WordSnakeEngine {
 
     // MARK: Word
 
-    /// Head is the first seeded letter; every other letter has to be eaten.
+    /// Head is the first letter of the word; every other letter has to be eaten.
     private func resetProgress() {
         hasWon = seedLength >= word.count
         revealedSlots = Set(0 ..< seedLength)
@@ -859,6 +859,19 @@ final class WordSnakeEngine {
         return sites
     }
 
+    /// Shift wall-clock boost timers so a pause overlay does not burn boost or cooldown.
+    func absorbIdle(until timestamp: TimeInterval) {
+        guard let last = lastTimestamp else {
+            lastTimestamp = timestamp
+            return
+        }
+        let skipped = max(timestamp - last, 0)
+        lastTimestamp = timestamp
+        guard skipped > 0 else { return }
+        if boostUntil > last { boostUntil += skipped }
+        if boostReadyAt > last { boostReadyAt += skipped }
+    }
+
     func advance(to timestamp: TimeInterval) {
         guard viewportSize != .zero else { return }
         guard let last = lastTimestamp else {
@@ -1223,7 +1236,7 @@ final class WordSnakeEngine {
         }
     }
 
-    /// 25% the next letter of the intended word, 30% a letter that continues a different word,
+    /// 10% the next letter of the intended word, 45% a letter that continues a different word,
     /// 45% noise. With no decoys, the bait share folds into noise.
     private func mixCharacter(correct: Character?, decoys: [Character]) -> Character {
         let roll = Double.random(in: 0 ..< 1)

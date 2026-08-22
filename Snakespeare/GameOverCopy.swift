@@ -63,8 +63,11 @@ enum GameOverCopy {
     }
 
     static func line(collectedBeyondSeed: Int, snakeLetters: Int, remaining: Int) -> String {
+        if snakeLetters <= 1 {
+            return breakingSentences("A single letter? And thou callest that a word?")
+        }
         if collectedBeyondSeed <= 1 {
-            let count = snakeLetters <= 2 ? "Two" : "Three"
+            let count = snakeLetters == 2 ? "Two" : "Three"
             return breakingSentences("\(count) letters, good sir? A jester spelleth better drunk.")
         }
         if remaining <= 2 {

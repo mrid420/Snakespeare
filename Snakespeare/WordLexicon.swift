@@ -40,7 +40,7 @@ final class WordLexicon {
 
     /// Highest sibling-word count across prefixes the player actually hunts from.
     /// `fromPrefixLength` skips letters the run gives away for free (the seed).
-    func decoyRichness(of word: [Character], fromPrefixLength: Int = 2) -> Int {
+    func decoyRichness(of word: [Character], fromPrefixLength: Int = 1) -> Int {
         guard word.count > fromPrefixLength else { return 0 }
         var best = 0
         for length in fromPrefixLength ..< word.count {
@@ -53,7 +53,7 @@ final class WordLexicon {
         return best
     }
 
-    func passesDecoyRichness(_ word: [Character], minimumOtherWords: Int = 2, fromPrefixLength: Int = 2) -> Bool {
+    func passesDecoyRichness(_ word: [Character], minimumOtherWords: Int = 2, fromPrefixLength: Int = 1) -> Bool {
         decoyRichness(of: word, fromPrefixLength: fromPrefixLength) >= minimumOtherWords
     }
 

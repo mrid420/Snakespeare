@@ -5,8 +5,6 @@
 
 import SwiftUI
 import UIKit
-import RevenueCat
-import RevenueCatUI
 
 struct WordSnakeView: View {
     @State private var engine: WordSnakeEngine
@@ -19,6 +17,10 @@ struct WordSnakeView: View {
     @State private var extraHintsUnlocked = false
     @State private var letterHintsUnlocked = false
     @State private var extraPurgesUnlocked = false
+    @State private var isPaused = false
+    /// When the live clue should drop. Frozen into `hintRemaining` while paused.
+    @State private var hintDeadline: Date?
+    @State private var hintRemaining: TimeInterval?
     @State private var pendingAd: AdUnlock?
     @State private var showPaywall = false
     @Environment(\.scenePhase) private var scenePhase
@@ -45,10 +47,12 @@ struct WordSnakeView: View {
 
     var body: some View {
         ZStack {
-            TimelineView(.animation) { timeline in
+            TimelineView(.animation(paused: isPaused)) { timeline in
                 Canvas { context, size in
                     engine.configure(size: size)
-                    engine.advance(to: timeline.date.timeIntervalSinceReferenceDate)
+                    if !isPaused {
+                        engine.advance(to: timeline.date.timeIntervalSinceReferenceDate)
+                    }
 
                     var world = context
                     world.translateBy(x: -engine.cameraOrigin.x, y: -engine.cameraOrigin.y)
@@ -70,12 +74,14 @@ struct WordSnakeView: View {
             // UIKit joystick on top — reliable light-touch steering on real devices.
             TouchControlOverlay(
                 isGameOver: engine.isDead || engine.hasWon,
+                isPaused: isPaused,
                 onSteer: { engine.desiredHeading = $0 },
                 onBoost: { engine.tryBoost() },
                 onRetry: { requestNextRun() },
                 onPlayTouch: {
                     if visibleHint != nil { endHint() }
-                }
+                },
+                onResume: { setPaused(false) }
             )
             .allowsHitTesting(true)
 
@@ -107,6 +113,27 @@ struct WordSnakeView: View {
             .padding(.top, 54)
             .animation(.easeOut(duration: 0.2), value: visibleHint)
 
+            VStack {
+                HStack {
+                    Spacer()
+                    pauseButton
+                }
+                Spacer()
+                    .allowsHitTesting(false)
+            }
+            .padding(.top, 10)
+            .padding(.trailing, 10)
+
+            if isPaused, !engine.isDead, !engine.hasWon {
+                Text("paused · tap to resume")
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
             if engine.isDead || engine.hasWon {
                 Text(engine.epitaph ?? (engine.hasWon ? "solved · tap to play again" : "tap to retry"))
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
@@ -137,12 +164,18 @@ struct WordSnakeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, isPlaying {
-                music.resume()
+            if phase == .active {
+                if isPlaying, !isPaused {
+                    music.resume()
+                }
             } else {
                 music.pause()
+                if isPlaying {
+                    setPaused(true)
+                }
             }
         }
+        .animation(.easeOut(duration: 0.2), value: isPaused)
         .sheet(item: $pendingAd) { unlock in
             AdUnlockSheet(
                 unlock: unlock,
@@ -155,26 +188,8 @@ struct WordSnakeView: View {
                 }
             )
         }
-        .sheet(isPresented: $showPaywall, onDismiss: {
-            Task { await proStore.refresh() }
-        }) {
-            PaywallView(displayCloseButton: true)
-                .onPurchaseCompleted { customerInfo in
-                    proStore.apply(customerInfo)
-                    Task {
-                        await proStore.refresh()
-                        if proStore.isPro { showPaywall = false }
-                    }
-                }
-                .onRestoreCompleted { customerInfo in
-                    proStore.apply(customerInfo)
-                    Task {
-                        await proStore.refresh()
-                        if proStore.isPro { showPaywall = false }
-                    }
-                }
-                .preferredColorScheme(.dark)
-        }
+        .task { await proStore.refresh() }
+        .proPaywall(isPresented: $showPaywall)
     }
 
     /// Wordle-style slots: a collected letter lights up the block it belongs to, wherever that is.
@@ -231,6 +246,21 @@ struct WordSnakeView: View {
         .accessibilityLabel("Hint")
     }
 
+    private var pauseButton: some View {
+        Button(action: togglePause) {
+            Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .background(Color.white.opacity(0.001))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isPlaying && !isPaused)
+        .opacity(isPlaying || isPaused ? 1 : 0.28)
+        .accessibilityLabel(isPaused ? "Resume" : "Pause")
+    }
+
     private var textHintCap: Int {
         proStore.isPro || extraHintsUnlocked ? TierRules.textHintsPerGame : TierRules.freeTextHints
     }
@@ -244,13 +274,13 @@ struct WordSnakeView: View {
     }
 
     private var purgeButtonEnabled: Bool {
-        guard isPlaying, engine.canPurge else { return false }
+        guard isPlaying, !isPaused, engine.canPurge else { return false }
         if purgesUsedThisRun < purgeCap { return true }
         return !proStore.isPro && !extraPurgesUnlocked && purgesUsedThisRun < TierRules.purgesPerGame
     }
 
     private var hintButtonEnabled: Bool {
-        guard isPlaying, visibleHint == nil else { return false }
+        guard isPlaying, !isPaused, visibleHint == nil else { return false }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
             return engine.revealedSlots.count < engine.word.count
@@ -259,7 +289,7 @@ struct WordSnakeView: View {
     }
 
     private func requestPurge() {
-        guard isPlaying, engine.canPurge else { return }
+        guard isPlaying, !isPaused, engine.canPurge else { return }
         if purgesUsedThisRun >= purgeCap {
             if !proStore.isPro, !extraPurgesUnlocked {
                 pendingAd = .extraPurges
@@ -273,12 +303,14 @@ struct WordSnakeView: View {
 
     private func requestNextRun() {
         endHint()
+        isPaused = false
         daily.rollIfNeeded()
         beginNextRun()
     }
 
     private func beginNextRun() {
         endHint()
+        isPaused = false
         hintsUsedThisRun = 0
         purgesUsedThisRun = 0
         extraHintsUnlocked = false
@@ -286,6 +318,59 @@ struct WordSnakeView: View {
         extraPurgesUnlocked = false
         engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
         music.play()
+    }
+
+    private func togglePause() {
+        setPaused(!isPaused)
+    }
+
+    private func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        guard isPlaying || isPaused else { return }
+
+        let now = Date().timeIntervalSinceReferenceDate
+        if paused {
+            freezeHintClock()
+            engine.desiredHeading = nil
+            engine.absorbIdle(until: now)
+            music.pause()
+            isPaused = true
+        } else {
+            engine.absorbIdle(until: now)
+            isPaused = false
+            if isPlaying {
+                music.resume()
+                if visibleHint != nil {
+                    music.setPlaybackRate(hintMusicRate)
+                }
+            }
+            resumeHintClock()
+        }
+    }
+
+    private func freezeHintClock() {
+        guard visibleHint != nil else { return }
+        hintTask?.cancel()
+        hintTask = nil
+        if let hintDeadline {
+            hintRemaining = max(hintDeadline.timeIntervalSinceNow, 0)
+        } else if hintRemaining == nil {
+            hintRemaining = hintHold
+        }
+        hintDeadline = nil
+    }
+
+    private func resumeHintClock() {
+        guard visibleHint != nil else { return }
+        let remaining = max(hintRemaining ?? hintHold, 0)
+        hintRemaining = remaining
+        hintDeadline = Date().addingTimeInterval(remaining)
+        hintTask?.cancel()
+        hintTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            endHint()
+        }
     }
 
     private func grant(_ unlock: AdUnlock) {
@@ -306,7 +391,7 @@ struct WordSnakeView: View {
     }
 
     private func showHint() {
-        guard isPlaying, visibleHint == nil else { return }
+        guard isPlaying, !isPaused, visibleHint == nil else { return }
 
         if hintsUsedThisRun < TierRules.textHintsPerGame {
             if hintsUsedThisRun >= textHintCap {
@@ -325,6 +410,8 @@ struct WordSnakeView: View {
 
         engine.timeScale = hintWorldRate
         music.setPlaybackRate(hintMusicRate)
+        hintRemaining = hintHold
+        hintDeadline = Date().addingTimeInterval(hintHold)
         hintTask?.cancel()
         hintTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(hintHold))
@@ -336,9 +423,11 @@ struct WordSnakeView: View {
     private func endHint() {
         hintTask?.cancel()
         hintTask = nil
+        hintDeadline = nil
+        hintRemaining = nil
         visibleHint = nil
         engine.timeScale = 1
-        if isPlaying {
+        if isPlaying, !isPaused {
             music.setPlaybackRate(1)
         }
     }

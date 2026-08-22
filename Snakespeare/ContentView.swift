@@ -8,10 +8,15 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var hasStarted = false
-    @State private var runWord: [Character] = []
+    @State private var hasStarted: Bool
+    @State private var runWord: [Character]
     @State private var proStore = ProStore()
     @State private var daily = DailyProgress()
+
+    init(startsInGame: Bool = false) {
+        _hasStarted = State(initialValue: startsInGame)
+        _runWord = State(initialValue: startsInGame ? Array("lantern") : [])
+    }
 
     var body: some View {
         Group {
@@ -31,6 +36,10 @@ struct ContentView: View {
     }
 }
 
-#Preview {
+#Preview("Start") {
     ContentView()
+}
+
+#Preview("Game") {
+    ContentView(startsInGame: true)
 }

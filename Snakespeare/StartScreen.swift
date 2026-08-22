@@ -3,8 +3,6 @@
 //  Snakespeare
 //
 
-import RevenueCat
-import RevenueCatUI
 import SwiftUI
 
 /// Placeholder launch screen shown on every app start, before a run begins.
@@ -66,26 +64,8 @@ struct StartScreen: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .sheet(isPresented: $showPaywall, onDismiss: {
-            Task { await proStore.refresh() }
-        }) {
-            PaywallView(displayCloseButton: true)
-                .onPurchaseCompleted { customerInfo in
-                    proStore.apply(customerInfo)
-                    Task {
-                        await proStore.refresh()
-                        if proStore.isPro { showPaywall = false }
-                    }
-                }
-                .onRestoreCompleted { customerInfo in
-                    proStore.apply(customerInfo)
-                    Task {
-                        await proStore.refresh()
-                        if proStore.isPro { showPaywall = false }
-                    }
-                }
-                .preferredColorScheme(.dark)
-        }
+        .task { await proStore.refresh() }
+        .proPaywall(isPresented: $showPaywall)
         .alert("Purchases", isPresented: $showRestoreAlert) {
             Button("OK", role: .cancel) {}
         } message: {

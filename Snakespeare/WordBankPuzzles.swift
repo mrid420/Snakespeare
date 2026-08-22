@@ -11,7 +11,7 @@ extension WordBank {
     /// order across the first runs. After that they mix into the easy pool.
     static let openingPuzzles: [Puzzle] = [
         Puzzle("watermelon", [
-            "A picnic fruit the size of a bowling ball: striped rind, red flesh, mostly juice.",
+            "Mostly juice, too large for a lunchbox, eaten in sticky wedges.",
             "A large green-striped melon with sweet red inside and black seeds.",
             "A big summer melon.",
             "Four syllables, with the weight on the first beat.",
@@ -19,7 +19,7 @@ extension WordBank {
             "It is a large striped melon, not a cantaloupe.",
         ]),
         Puzzle("flashlight", [
-            "A pocket lamp you click on when the room goes dark.",
+            "A click in the dark, smaller than a lantern, meaner than a candle.",
             "A small handheld electric torch powered by batteries.",
             "A battery torch.",
             "A compound of two everyday words; two beats, stress on the first.",
@@ -27,7 +27,7 @@ extension WordBank {
             "It is a handheld electric light, not a candle.",
         ]),
         Puzzle("helicopter", [
-            "An aircraft that lifts straight up, with a spinning rotor instead of wings.",
+            "It parks in mid-air and leaves without a runway.",
             "A flying machine with overhead rotors that can hover in place.",
             "A rotorcraft.",
             "Four syllables, with the weight on the first beat.",
@@ -35,7 +35,7 @@ extension WordBank {
             "It is an aircraft that hovers, not a plane that needs a runway.",
         ]),
         Puzzle("grasshopper", [
-            "A green jumper that fiddles its legs and chews through a garden.",
+            "A garden thief that escapes by leap, not by flight.",
             "A plant-eating insect with long hind legs made for leaping.",
             "A leaping insect.",
             "A compound of two everyday words; three beats, stress on the first.",
@@ -43,7 +43,7 @@ extension WordBank {
             "It is a jumping insect, not a cricket — though they are cousins.",
         ]),
         Puzzle("marshmallow", [
-            "A white sugar puff you toast until it catches, then eat anyway.",
+            "You spear it over flame and eat the accident.",
             "A soft, spongy sweet made of sugar, often toasted over a fire.",
             "A campfire sweet.",
             "Three syllables, with the weight on the first beat.",
@@ -51,7 +51,7 @@ extension WordBank {
             "It is a squishy white candy, not a vegetable — despite the name.",
         ]),
         Puzzle("playground", [
-            "The schoolyard kit of swings, slides, and scraped knees.",
+            "Recess architecture: fun until the knees report in.",
             "An outdoor play area with swings, slides, and climbing frames.",
             "A kids' play park.",
             "A compound of two everyday words; two beats, stress on the first.",
@@ -59,7 +59,7 @@ extension WordBank {
             "It is a place built for children to play, not a sports stadium.",
         ]),
         Puzzle("thunderstorm", [
-            "A storm that stacks rain, lightning, and a boom in the same hour.",
+            "Rain with an argument and a flash, not a drizzle.",
             "A rainstorm with thunder and lightning.",
             "A lightning storm.",
             "A compound of two everyday words; three beats, stress on the first.",

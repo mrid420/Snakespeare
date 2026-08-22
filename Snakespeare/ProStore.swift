@@ -12,6 +12,7 @@ final class ProStore {
     private(set) var isPro = false
     private(set) var restoreMessage: String?
     private var listenTask: Task<Void, Never>?
+    private var latestInfoDate: Date = .distantPast
 
     var isConfigured: Bool { Purchases.isConfigured }
 
@@ -60,17 +61,32 @@ final class ProStore {
     }
 
     func apply(_ info: CustomerInfo) {
-        let wanted = RevenueCatConfig.entitlementID
-        let match = info.entitlements[wanted]
-            ?? info.entitlements.all.first {
-                $0.key.compare(wanted, options: .caseInsensitive) == .orderedSame
-            }?.value
-        isPro = match?.isActive == true
+        if info.requestDate < latestInfoDate { return }
+        latestInfoDate = info.requestDate
+        isPro = Self.isUnlocked(info)
 
         #if DEBUG
         let all = info.entitlements.all.keys.sorted().joined(separator: ",")
         let active = info.entitlements.active.keys.sorted().joined(separator: ",")
-        print("Snakespeare: entitlements all=[\(all)] active=[\(active)] lookingFor=\(wanted) isPro=\(isPro)")
+        let subs = info.activeSubscriptions.sorted().joined(separator: ",")
+        print(
+            "Snakespeare: entitlements all=[\(all)] active=[\(active)] subs=[\(subs)] lookingFor=\(RevenueCatConfig.entitlementID) isPro=\(isPro)"
+        )
         #endif
+    }
+
+    /// True when the named entitlement, any entitlement, a live subscription, or a lifetime buy is in effect.
+    private static func isUnlocked(_ info: CustomerInfo) -> Bool {
+        let wanted = RevenueCatConfig.entitlementID
+        if let match = info.entitlements[wanted] ?? info.entitlements.all.first(where: {
+            $0.key.compare(wanted, options: .caseInsensitive) == .orderedSame
+        })?.value, match.isActive {
+            return true
+        }
+        if !info.entitlements.active.isEmpty { return true }
+        if !info.activeSubscriptions.isEmpty { return true }
+        if !info.nonSubscriptions.isEmpty { return true }
+        if let expiry = info.latestExpirationDate, expiry > Date() { return true }
+        return false
     }
 }
