@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Placeholder launch screen shown on every app start, before a run begins.
 struct StartScreen: View {
-    var onStart: () -> Void
+    var onPlay: (GameMode) -> Void
 
     @Environment(ProStore.self) private var proStore
     @State private var showPaywall = false
@@ -20,8 +20,11 @@ struct StartScreen: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 20) {
-                outlinedButton("Start", action: onStart)
-                    .accessibilityLabel("Start")
+                outlinedButton("Daily Word") { onPlay(.dailyWord) }
+                    .accessibilityLabel("Daily Word")
+
+                outlinedButton("Time Attack") { onPlay(.timeAttack) }
+                    .accessibilityLabel("Time Attack")
 
                 if proStore.isPro {
                     Text("Pro")
@@ -116,7 +119,7 @@ struct StartScreen: View {
 }
 
 #Preview {
-    StartScreen(onStart: {})
+    StartScreen(onPlay: { _ in })
         .environment(ProStore())
         .environment(DailyProgress())
         .preferredColorScheme(.dark)

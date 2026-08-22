@@ -10,22 +10,29 @@ import SwiftUI
 struct ContentView: View {
     @State private var hasStarted: Bool
     @State private var runWord: [Character]
+    @State private var runMode: GameMode
     @State private var proStore = ProStore()
     @State private var daily = DailyProgress()
 
     init(startsInGame: Bool = false) {
         _hasStarted = State(initialValue: startsInGame)
         _runWord = State(initialValue: startsInGame ? Array("lantern") : [])
+        _runMode = State(initialValue: .dailyWord)
     }
 
     var body: some View {
         Group {
             if hasStarted {
-                WordSnakeView(startingWord: runWord)
+                WordSnakeView(mode: runMode, startingWord: runWord)
             } else {
-                StartScreen {
-                    daily.rollIfNeeded()
-                    runWord = proStore.isPro ? WordBank.shared.next() : daily.todaysWord
+                StartScreen { mode in
+                    runMode = mode
+                    if mode == .dailyWord {
+                        daily.rollIfNeeded()
+                        runWord = proStore.isPro ? WordBank.shared.next() : daily.todaysWord
+                    } else {
+                        runWord = []
+                    }
                     hasStarted = true
                 }
             }

@@ -30,9 +30,9 @@ struct WordSnakeView: View {
     @Environment(ProStore.self) private var proStore
     @Environment(DailyProgress.self) private var daily
 
-    init(startingWord: [Character]) {
-        _engine = State(initialValue: WordSnakeEngine(word: startingWord))
-        _scoreTracker = State(initialValue: RunScoreTracker(wordLength: startingWord.count))
+    init(mode: GameMode = .dailyWord, startingWord: [Character]) {
+        _engine = State(initialValue: WordSnakeEngine(mode: mode, word: mode == .dailyWord ? startingWord : nil))
+        _scoreTracker = State(initialValue: RunScoreTracker(wordLength: mode == .dailyWord ? startingWord.count : 0))
     }
 
     /// Score label is 20% smaller than the previous HUD size (0.8 × 0.8 of the body font).
@@ -58,7 +58,7 @@ struct WordSnakeView: View {
     private let cornerHitSize: CGFloat = 44
 
     private var isPlaying: Bool {
-        !engine.isDead && !engine.hasWon
+        !engine.isDead && !engine.hasWon && !engine.isTimeUp
     }
 
     var body: some View {
@@ -89,7 +89,7 @@ struct WordSnakeView: View {
 
             // UIKit joystick on top — reliable light-touch steering on real devices.
             TouchControlOverlay(
-                isGameOver: engine.isDead || engine.hasWon,
+                isGameOver: engine.isDead || engine.hasWon || engine.isTimeUp,
                 isPaused: isPaused,
                 onSteer: { engine.desiredHeading = $0 },
                 onBrake: { requestBrake() },
@@ -119,6 +119,19 @@ struct WordSnakeView: View {
                         .padding(.horizontal, 20)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .move(edge: .top)))
+                } else if engine.mode == .timeAttack {
+                    Text(timeAttackClock)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(engine.timeRemainingSeconds <= 10 ? 0.95 : 0.85))
+                        .monospacedDigit()
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(.black.opacity(0.62))
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Time remaining \(timeAttackClock)")
                 }
                 Spacer()
                     .allowsHitTesting(false)
@@ -148,7 +161,7 @@ struct WordSnakeView: View {
             .padding(.top, cornerTop)
             .padding(.bottom, cornerBottom)
 
-            if isPaused, !engine.isDead, !engine.hasWon {
+            if isPaused, !engine.isDead, !engine.hasWon, !engine.isTimeUp {
                 Text("paused · tap to resume")
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
@@ -158,7 +171,7 @@ struct WordSnakeView: View {
                     .transition(.opacity)
             }
 
-            if engine.isDead || engine.hasWon {
+            if engine.isDead || engine.hasWon || engine.isTimeUp {
                 Text(engine.epitaph ?? (engine.hasWon ? "solved · tap to play again" : "tap to retry"))
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
@@ -171,6 +184,7 @@ struct WordSnakeView: View {
         .background(.black)
         .animation(.easeOut(duration: 0.2), value: engine.isDead)
         .animation(.easeOut(duration: 0.2), value: engine.hasWon)
+        .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
         .ignoresSafeArea()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -223,13 +237,16 @@ struct WordSnakeView: View {
         .onChange(of: engine.isDead) { _, dead in
             if dead { finishRunIfNeeded(didWin: false) }
         }
+        .onChange(of: engine.isTimeUp) { _, up in
+            if up { finishRunIfNeeded(didWin: false) }
+        }
     }
 
     /// Wordle-style slots: a collected letter lights up the block it belongs to, wherever that is.
     private var progressBoard: some View {
         HStack(spacing: 5) {
-            ForEach(Array(engine.word.enumerated()), id: \.offset) { index, character in
-                let isFound = engine.revealedSlots.contains(index)
+            ForEach(Array(engine.displayedLetters.enumerated()), id: \.offset) { index, character in
+                let isFound = engine.mode == .timeAttack || engine.revealedSlots.contains(index)
                 Text(isFound ? String(character) : " ")
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(isFound ? 0.95 : 0.3))
@@ -241,6 +258,12 @@ struct WordSnakeView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: engine.revealedSlots)
+        .animation(.easeOut(duration: 0.18), value: engine.displayedLetters)
+    }
+
+    private var timeAttackClock: String {
+        let total = max(engine.timeRemainingSeconds, 0)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private var purgeButton: some View {
@@ -274,7 +297,10 @@ struct WordSnakeView: View {
     }
 
     private var displayedScore: Int {
-        scoreTracker.score(didWin: engine.hasWon)
+        if engine.mode == .timeAttack {
+            return engine.hasWon ? engine.mode.winPoints : 0
+        }
+        return scoreTracker.score(didWin: engine.hasWon)
     }
 
     private var pauseButton: some View {
@@ -335,11 +361,13 @@ struct WordSnakeView: View {
 
     private var purgeButtonEnabled: Bool {
         guard isPlaying, !isPaused, engine.canPurge else { return false }
+        if engine.mode == .timeAttack { return true }
         if purgesUsedThisRun < purgeCap { return true }
         return !proStore.isPro && !extraPurgesUnlocked && purgesUsedThisRun < TierRules.purgesPerGame
     }
 
     private var hintButtonEnabled: Bool {
+        guard engine.mode != .timeAttack else { return false }
         guard isPlaying, !isPaused, visibleHint == nil else { return false }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
@@ -384,15 +412,17 @@ struct WordSnakeView: View {
 
     private func requestPurge() {
         guard isPlaying, !isPaused, engine.canPurge else { return }
-        if purgesUsedThisRun >= purgeCap {
+        if engine.mode != .timeAttack, purgesUsedThisRun >= purgeCap {
             if !proStore.isPro, !extraPurgesUnlocked {
                 pendingAd = .extraPurges
             }
             return
         }
         if engine.tryPurge() {
-            purgesUsedThisRun += 1
-            scoreTracker.recordPurge()
+            if engine.mode != .timeAttack {
+                purgesUsedThisRun += 1
+                scoreTracker.recordPurge()
+            }
         }
     }
 
@@ -414,23 +444,38 @@ struct WordSnakeView: View {
         letterHintsUnlocked = false
         extraPurgesUnlocked = false
         runScoreSaved = false
-        engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
-        scoreTracker.reset(wordLength: engine.word.count)
+        if engine.mode == .timeAttack {
+            engine.reset(to: nil, mode: .timeAttack)
+            scoreTracker.reset(wordLength: 0)
+        } else {
+            engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
+            scoreTracker.reset(wordLength: engine.word.count)
+        }
         wireScoreTracking()
         music.play()
     }
 
     private func wireScoreTracking() {
         engine.onLetterSwallowed = { isCorrect in
+            guard engine.mode != .timeAttack else { return }
             scoreTracker.recordLetter(isCorrect: isCorrect)
         }
+        engine.onWordScored = { _ in }
     }
 
     private func finishRunIfNeeded(didWin: Bool) {
         guard !runScoreSaved else { return }
         runScoreSaved = true
-        let finalScore = scoreTracker.score(didWin: didWin)
-        ScoreStore.save(word: String(engine.word), score: finalScore, didWin: didWin)
+        let finalScore: Int
+        if engine.mode == .timeAttack {
+            finalScore = didWin ? engine.mode.winPoints : 0
+        } else {
+            finalScore = scoreTracker.score(didWin: didWin)
+        }
+        let label = engine.mode == .timeAttack
+            ? (engine.wordsScored.isEmpty ? "time-attack" : engine.wordsScored.joined(separator: ","))
+            : String(engine.word)
+        ScoreStore.save(word: label, score: finalScore, didWin: didWin)
     }
 
     private func togglePause() {
@@ -651,6 +696,16 @@ struct WordSnakeView: View {
             layer.translateBy(x: glyph.position.x, y: glyph.position.y)
             layer.rotate(by: .radians(Double(glyph.angle)))
             layer.scaleBy(x: glyph.scale, y: glyph.scale)
+            if glyph.glow > 0.02 {
+                var bloom = layer
+                bloom.addFilter(.blur(radius: 12))
+                bloom.opacity = Double(glyph.glow) * 0.9
+                bloom.draw(text, at: .zero, anchor: .center)
+                var halo = layer
+                halo.addFilter(.blur(radius: 5))
+                halo.opacity = Double(glyph.glow)
+                halo.draw(text, at: .zero, anchor: .center)
+            }
             layer.draw(text, at: .zero, anchor: .center)
         }
     }

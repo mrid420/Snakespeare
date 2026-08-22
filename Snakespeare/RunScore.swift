@@ -26,6 +26,8 @@ final class RunScoreTracker {
     private var streakBonusTotal = 0
     private var streakPenaltyTotal = 0
 
+    private var wordBonus = 0
+
     var wordLength: Int
 
     init(wordLength: Int) {
@@ -42,6 +44,7 @@ final class RunScoreTracker {
         consecutiveIncorrect = 0
         streakBonusTotal = 0
         streakPenaltyTotal = 0
+        wordBonus = 0
     }
 
     func recordLetter(isCorrect: Bool) {
@@ -64,6 +67,10 @@ final class RunScoreTracker {
         }
     }
 
+    func recordWord(_ word: String) {
+        wordBonus += word.count * Self.pointsPerLetter
+    }
+
     func recordHint() {
         hintsUsed += 1
     }
@@ -83,6 +90,7 @@ final class RunScoreTracker {
 
     func score(didWin: Bool) -> Int {
         var total = correctLettersCollected * Self.pointsPerLetter
+            + wordBonus
             + streakBonusTotal
             - streakPenaltyTotal
             - hintsUsed * Self.hintPenalty

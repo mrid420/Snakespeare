@@ -53,6 +53,16 @@ enum GameOverCopy {
     private static var lastNear: String?
     private static var lastFar: String?
 
+    static func timeUpLine(words: Int) -> String {
+        if words <= 0 {
+            return breakingSentences("The clock hath run out, and not a word to thy name.")
+        }
+        if words == 1 {
+            return breakingSentences("Time's up. One word, and the rest left unsaid.")
+        }
+        return breakingSentences("Time's up. \(words) words, spoken against the clock.")
+    }
+
     static func winLine() -> String {
         breakingSentences(draw(from: win, deck: &winDeck, last: &lastWin))
     }
