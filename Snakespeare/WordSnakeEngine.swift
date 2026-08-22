@@ -249,6 +249,10 @@ final class WordSnakeEngine {
     @ObservationIgnored
     var timeScale: CGFloat = 1
 
+    /// Called once per letter swallowed from the field or a hint. `true` when the letter belongs in the word.
+    @ObservationIgnored
+    var onLetterSwallowed: ((Bool) -> Void)?
+
     /// Last prefix length already flagged for an empty decoy set, so the warning fires once.
     private var loggedEmptyDecoyPrefix: Int?
 
@@ -329,10 +333,13 @@ final class WordSnakeEngine {
         if slot == nil {
             let staying = stayingCount + swallowing.count + 1
             if staying >= word.count {
+                onLetterSwallowed?(false)
                 die()
                 return
             }
         }
+
+        onLetterSwallowed?(slot != nil)
 
         if let slot {
             revealedSlots.insert(slot)

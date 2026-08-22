@@ -8,6 +8,8 @@ import UIKit
 
 struct WordSnakeView: View {
     @State private var engine: WordSnakeEngine
+    @State private var scoreTracker: RunScoreTracker
+    @State private var runScoreSaved = false
     @State private var music = GameMusicPlayer()
     @State private var visibleHint: String?
     @State private var hintTask: Task<Void, Never>?
@@ -30,6 +32,12 @@ struct WordSnakeView: View {
 
     init(startingWord: [Character]) {
         _engine = State(initialValue: WordSnakeEngine(word: startingWord))
+        _scoreTracker = State(initialValue: RunScoreTracker(wordLength: startingWord.count))
+    }
+
+    /// Score label is 20% smaller than the previous HUD size (0.8 × 0.8 of the body font).
+    private var scoreFontSize: CGFloat {
+        engine.font.pointSize * 0.64
     }
 
     /// Generous graph-paper spacing so motion reads even on empty stretches of the map.
@@ -208,6 +216,13 @@ struct WordSnakeView: View {
         }
         .task { await proStore.refresh() }
         .proPaywall(isPresented: $showPaywall)
+        .onAppear { wireScoreTracking() }
+        .onChange(of: engine.hasWon) { _, won in
+            if won { finishRunIfNeeded(didWin: true) }
+        }
+        .onChange(of: engine.isDead) { _, dead in
+            if dead { finishRunIfNeeded(didWin: false) }
+        }
     }
 
     /// Wordle-style slots: a collected letter lights up the block it belongs to, wherever that is.
@@ -249,10 +264,17 @@ struct WordSnakeView: View {
     }
 
     private var scoreLabel: some View {
-        Text("696")
-            .font(Font(engine.font.withSize(engine.font.pointSize * 0.8)))
+        Text("\(displayedScore)")
+            .font(Font(engine.font.withSize(scoreFontSize)))
             .foregroundStyle(.white)
-            .accessibilityLabel("Score")
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .animation(.easeOut(duration: 0.2), value: displayedScore)
+            .accessibilityLabel("Score \(displayedScore)")
+    }
+
+    private var displayedScore: Int {
+        scoreTracker.score(didWin: engine.hasWon)
     }
 
     private var pauseButton: some View {
@@ -370,6 +392,7 @@ struct WordSnakeView: View {
         }
         if engine.tryPurge() {
             purgesUsedThisRun += 1
+            scoreTracker.recordPurge()
         }
     }
 
@@ -390,8 +413,24 @@ struct WordSnakeView: View {
         extraHintsUnlocked = false
         letterHintsUnlocked = false
         extraPurgesUnlocked = false
+        runScoreSaved = false
         engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
+        scoreTracker.reset(wordLength: engine.word.count)
+        wireScoreTracking()
         music.play()
+    }
+
+    private func wireScoreTracking() {
+        engine.onLetterSwallowed = { isCorrect in
+            scoreTracker.recordLetter(isCorrect: isCorrect)
+        }
+    }
+
+    private func finishRunIfNeeded(didWin: Bool) {
+        guard !runScoreSaved else { return }
+        runScoreSaved = true
+        let finalScore = scoreTracker.score(didWin: didWin)
+        ScoreStore.save(word: String(engine.word), score: finalScore, didWin: didWin)
     }
 
     private func togglePause() {
@@ -479,6 +518,7 @@ struct WordSnakeView: View {
             return
         }
         hintsUsedThisRun += 1
+        scoreTracker.recordHint()
 
         engine.timeScale = hintWorldRate
         music.setPlaybackRate(hintMusicRate)
