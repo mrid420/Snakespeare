@@ -16,7 +16,7 @@ struct TouchControlOverlay: UIViewRepresentable {
     /// Frozen overlay — swallows steering so a resume tap cannot flick the snake.
     var isPaused: Bool
     var onSteer: (CGFloat) -> Void
-    var onBoost: () -> Void
+    var onBrake: () -> Void
     var onRetry: () -> Void
     /// Any play-area touch: tap or drag. Used to drop a live hint and leave slow-mo.
     var onPlayTouch: () -> Void
@@ -25,7 +25,7 @@ struct TouchControlOverlay: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchControlView {
         let view = TouchControlView()
         view.onSteer = onSteer
-        view.onBoost = onBoost
+        view.onBrake = onBrake
         view.onRetry = onRetry
         view.onPlayTouch = onPlayTouch
         view.onResume = onResume
@@ -36,7 +36,7 @@ struct TouchControlOverlay: UIViewRepresentable {
 
     func updateUIView(_ uiView: TouchControlView, context: Context) {
         uiView.onSteer = onSteer
-        uiView.onBoost = onBoost
+        uiView.onBrake = onBrake
         uiView.onRetry = onRetry
         uiView.onPlayTouch = onPlayTouch
         uiView.onResume = onResume
@@ -47,7 +47,7 @@ struct TouchControlOverlay: UIViewRepresentable {
 
 final class TouchControlView: UIView {
     var onSteer: ((CGFloat) -> Void)?
-    var onBoost: (() -> Void)?
+    var onBrake: (() -> Void)?
     var onRetry: (() -> Void)?
     var onPlayTouch: (() -> Void)?
     var onResume: (() -> Void)?
@@ -57,8 +57,12 @@ final class TouchControlView: UIView {
     /// Finger must move at least this far from touch-down before steering engages.
     private let deadZone: CGFloat = 2
     private let doubleTapWindow: TimeInterval = 0.28
-    /// Top strip for the HUD (purge, word, hint) and the pause control above it. Hits here are left for SwiftUI.
+    /// Top strip for word slots + corner controls. Hits here are left for SwiftUI.
     private let hudPassthroughHeight: CGFloat = 110
+    /// Bottom band for purge / score / boost.
+    private let bottomPassthroughHeight: CGFloat = 110
+    /// Left/right columns for the four pinned corner buttons.
+    private let cornerPassthroughWidth: CGFloat = 96
     private var joystickOrigin: CGPoint?
     private var didDrag = false
     private var lastTapTime: TimeInterval = 0
@@ -79,8 +83,15 @@ final class TouchControlView: UIView {
     /// The full-screen joystick otherwise swallows HUD taps on device.
     /// Game-over stays full-screen so a tap anywhere still retries.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if !isGameOver, point.y < hudPassthroughHeight {
-            return nil
+        if !isGameOver {
+            let inCornerColumn = point.x < cornerPassthroughWidth
+                || point.x > bounds.width - cornerPassthroughWidth
+            if point.y < hudPassthroughHeight {
+                return nil
+            }
+            if point.y > bounds.height - bottomPassthroughHeight, inCornerColumn {
+                return nil
+            }
         }
         return super.hitTest(point, with: event)
     }
@@ -103,9 +114,9 @@ final class TouchControlView: UIView {
         onPlayTouch?()
 
         let point = touch.location(in: self)
-        // Second tap-down of a quick pair fires the boost; holding that touch still steers.
+        // Second tap-down of a quick pair fires the brake; holding that touch still steers.
         if touch.timestamp - lastTapTime <= doubleTapWindow {
-            onBoost?()
+            onBrake?()
             lastTapTime = 0
         }
         joystickOrigin = point

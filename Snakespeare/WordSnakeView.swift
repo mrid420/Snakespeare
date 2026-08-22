@@ -23,6 +23,7 @@ struct WordSnakeView: View {
     @State private var hintRemaining: TimeInterval?
     @State private var pendingAd: AdUnlock?
     @State private var showPaywall = false
+    @State private var brakeMusicTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ProStore.self) private var proStore
     @Environment(DailyProgress.self) private var daily
@@ -40,6 +41,13 @@ struct WordSnakeView: View {
     private let hintWorldRate: CGFloat = 0.2
     /// AVAudioPlayer’s floor; pitch drops with it so the track kneels with the snake.
     private let hintMusicRate: Float = 0.5
+    /// Shared inset so top corners line up with bottom corners.
+    private let cornerInset: CGFloat = 10
+    private let cornerTop: CGFloat = 54
+    private let cornerBottom: CGFloat = 28
+    /// Glyph size inside every corner control — keep them visually matched.
+    private let cornerIconSize: CGFloat = 22
+    private let cornerHitSize: CGFloat = 44
 
     private var isPlaying: Bool {
         !engine.isDead && !engine.hasWon
@@ -76,7 +84,7 @@ struct WordSnakeView: View {
                 isGameOver: engine.isDead || engine.hasWon,
                 isPaused: isPaused,
                 onSteer: { engine.desiredHeading = $0 },
-                onBoost: { engine.tryBoost() },
+                onBrake: { requestBrake() },
                 onRetry: { requestNextRun() },
                 onPlayTouch: {
                     if visibleHint != nil { endHint() }
@@ -86,12 +94,9 @@ struct WordSnakeView: View {
             .allowsHitTesting(true)
 
             VStack {
-                HStack(spacing: 8) {
-                    purgeButton
-                    progressBoard
-                        .allowsHitTesting(false)
-                    hintButton
-                }
+                progressBoard
+                    .frame(height: cornerHitSize)
+                    .allowsHitTesting(false)
                 if let visibleHint {
                     Text(visibleHint)
                         .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -110,19 +115,30 @@ struct WordSnakeView: View {
                 Spacer()
                     .allowsHitTesting(false)
             }
-            .padding(.top, 54)
+            .padding(.top, cornerTop)
             .animation(.easeOut(duration: 0.2), value: visibleHint)
 
             VStack {
-                HStack {
-                    Spacer()
+                HStack(spacing: 0) {
+                    hintButton
+                    Spacer(minLength: 0)
                     pauseButton
                 }
                 Spacer()
                     .allowsHitTesting(false)
+                ZStack {
+                    scoreLabel
+                        .allowsHitTesting(false)
+                    HStack(spacing: 0) {
+                        purgeButton
+                        Spacer(minLength: 0)
+                        boostButton
+                    }
+                }
             }
-            .padding(.top, 10)
-            .padding(.trailing, 10)
+            .padding(.horizontal, cornerInset)
+            .padding(.top, cornerTop)
+            .padding(.bottom, cornerBottom)
 
             if isPaused, !engine.isDead, !engine.hasWon {
                 Text("paused · tap to resume")
@@ -153,6 +169,7 @@ struct WordSnakeView: View {
         .onAppear { music.play() }
         .onDisappear {
             endHint()
+            brakeMusicTask?.cancel()
             music.stop()
         }
         .onChange(of: isPlaying) { _, playing in
@@ -160,6 +177,7 @@ struct WordSnakeView: View {
                 music.play()
             } else {
                 endHint()
+                brakeMusicTask?.cancel()
                 music.pause()
             }
         }
@@ -212,15 +230,7 @@ struct WordSnakeView: View {
 
     private var purgeButton: some View {
         Button(action: requestPurge) {
-            Image("puke")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .background(Color.white.opacity(0.001))
+            cornerIcon("puke")
         }
         .buttonStyle(.plain)
         .disabled(!purgeButtonEnabled)
@@ -230,15 +240,7 @@ struct WordSnakeView: View {
 
     private var hintButton: some View {
         Button(action: showHint) {
-            Image(visibleHint == nil ? "hint off" : "hint on")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .background(Color.white.opacity(0.001))
+            cornerIcon(visibleHint == nil ? "hint off" : "hint on")
         }
         .buttonStyle(.plain)
         .disabled(!hintButtonEnabled)
@@ -246,19 +248,44 @@ struct WordSnakeView: View {
         .accessibilityLabel("Hint")
     }
 
+    private var scoreLabel: some View {
+        Text("696")
+            .font(Font(engine.font.withSize(engine.font.pointSize * 0.8)))
+            .foregroundStyle(.white)
+            .accessibilityLabel("Score")
+    }
+
     private var pauseButton: some View {
         Button(action: togglePause) {
-            Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .background(Color.white.opacity(0.001))
+            cornerIcon(isPaused ? "play" : "pause")
         }
         .buttonStyle(.plain)
         .disabled(!isPlaying && !isPaused)
         .opacity(isPlaying || isPaused ? 1 : 0.28)
         .accessibilityLabel(isPaused ? "Resume" : "Pause")
+    }
+
+    private var boostButton: some View {
+        Button(action: requestBoost) {
+            cornerIcon("boost", rotation: 90)
+        }
+        .buttonStyle(.plain)
+        .disabled(!boostButtonEnabled)
+        .opacity(boostButtonEnabled ? 1 : 0.28)
+        .accessibilityLabel("Boost")
+    }
+
+    private func cornerIcon(_ name: String, rotation: Double = 0) -> some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(.white)
+            .frame(width: cornerIconSize, height: cornerIconSize)
+            .rotationEffect(.degrees(rotation))
+            .frame(width: cornerHitSize, height: cornerHitSize)
+            .contentShape(Rectangle())
+            .background(Color.white.opacity(0.001))
     }
 
     private var textHintCap: Int {
@@ -288,6 +315,40 @@ struct WordSnakeView: View {
         return !letterHintsUnlocked
     }
 
+    private var boostButtonEnabled: Bool {
+        isPlaying && !isPaused && engine.canBoost
+    }
+
+    private func requestBoost() {
+        guard isPlaying, !isPaused else { return }
+        guard engine.tryBoost() else { return }
+        brakeMusicTask?.cancel()
+        brakeMusicTask = nil
+        syncMusicRate()
+    }
+
+    private func requestBrake() {
+        guard isPlaying, !isPaused else { return }
+        guard engine.tryBrake() else { return }
+        music.setPlaybackRate(hintMusicRate)
+        brakeMusicTask?.cancel()
+        brakeMusicTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            brakeMusicTask = nil
+            syncMusicRate()
+        }
+    }
+
+    private func syncMusicRate() {
+        guard isPlaying, !isPaused else { return }
+        if visibleHint != nil || engine.isBraking {
+            music.setPlaybackRate(hintMusicRate)
+        } else {
+            music.setPlaybackRate(1)
+        }
+    }
+
     private func requestPurge() {
         guard isPlaying, !isPaused, engine.canPurge else { return }
         if purgesUsedThisRun >= purgeCap {
@@ -310,6 +371,8 @@ struct WordSnakeView: View {
 
     private func beginNextRun() {
         endHint()
+        brakeMusicTask?.cancel()
+        brakeMusicTask = nil
         isPaused = false
         hintsUsedThisRun = 0
         purgesUsedThisRun = 0
@@ -340,9 +403,7 @@ struct WordSnakeView: View {
             isPaused = false
             if isPlaying {
                 music.resume()
-                if visibleHint != nil {
-                    music.setPlaybackRate(hintMusicRate)
-                }
+                syncMusicRate()
             }
             resumeHintClock()
         }
@@ -428,7 +489,7 @@ struct WordSnakeView: View {
         visibleHint = nil
         engine.timeScale = 1
         if isPlaying, !isPaused {
-            music.setPlaybackRate(1)
+            syncMusicRate()
         }
     }
 

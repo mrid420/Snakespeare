@@ -105,6 +105,10 @@ final class WordSnakeEngine {
     private let boostSpeed: CGFloat = 440
     private let boostDuration: TimeInterval = 2
     private let boostCooldown: TimeInterval = 4
+    private let brakeDuration: TimeInterval = 2
+    private let brakeCooldown: TimeInterval = 4
+    /// Crawl while braking — same fraction a hint uses, without scaling turn rate.
+    private let brakeSpeedFactor: CGFloat = 0.2
     private let acceleration: CGFloat = 1800
     /// Fixed spacing between *committed* trail samples. The live tip is updated every frame.
     private let trailSampleSpacing: CGFloat = 2
@@ -205,10 +209,14 @@ final class WordSnakeEngine {
     @ObservationIgnored
     var desiredHeading: CGFloat?
 
-    @ObservationIgnored
-    private var boostRequested = false
     private var boostUntil: TimeInterval = 0
     private var boostReadyAt: TimeInterval = 0
+    private var brakeUntil: TimeInterval = 0
+    private var brakeReadyAt: TimeInterval = 0
+    /// Drives the boost button. Flips only when cooldown starts or ends.
+    private(set) var canBoost = true
+    /// Drives dimming of the brake; double-tap still goes through `tryBrake()`.
+    private(set) var canBrake = true
 
     /// Drawn every TimelineView tick; ignored by Observation so per-frame updates don't thrash SwiftUI.
     @ObservationIgnored
@@ -336,6 +344,10 @@ final class WordSnakeEngine {
         if revealedSlots.count == word.count {
             hasWon = true
             desiredHeading = nil
+            canBoost = false
+            canBrake = false
+            boostUntil = 0
+            brakeUntil = 0
             epitaph = copiedEveryRemainingLetter
                 ? GameOverCopy.copiedWinLine()
                 : GameOverCopy.winLine()
@@ -686,9 +698,12 @@ final class WordSnakeEngine {
         epitaph = nil
         desiredHeading = nil
         lastTimestamp = nil
-        boostRequested = false
         boostUntil = 0
         boostReadyAt = 0
+        brakeUntil = 0
+        brakeReadyAt = 0
+        canBoost = true
+        canBrake = true
         timeScale = 1
         speed = cruiseSpeed
         heading = .pi
@@ -859,7 +874,7 @@ final class WordSnakeEngine {
         return sites
     }
 
-    /// Shift wall-clock boost timers so a pause overlay does not burn boost or cooldown.
+    /// Shift wall-clock boost/brake timers so a pause overlay does not burn duration or cooldown.
     func absorbIdle(until timestamp: TimeInterval) {
         guard let last = lastTimestamp else {
             lastTimestamp = timestamp
@@ -870,6 +885,9 @@ final class WordSnakeEngine {
         guard skipped > 0 else { return }
         if boostUntil > last { boostUntil += skipped }
         if boostReadyAt > last { boostReadyAt += skipped }
+        if brakeUntil > last { brakeUntil += skipped }
+        if brakeReadyAt > last { brakeReadyAt += skipped }
+        refreshSpeedButtons(at: timestamp)
     }
 
     func advance(to timestamp: TimeInterval) {
@@ -901,18 +919,20 @@ final class WordSnakeEngine {
                 }
             }
 
-            if boostRequested {
-                boostRequested = false
-                if timestamp >= boostReadyAt {
-                    boostUntil = timestamp + boostDuration
-                    boostReadyAt = boostUntil + boostCooldown
-                }
-            }
+            refreshSpeedButtons(at: timestamp)
 
-            let targetSpeed = timestamp < boostUntil ? boostSpeed : cruiseSpeed
+            let targetSpeed: CGFloat
+            if timestamp < brakeUntil {
+                targetSpeed = cruiseSpeed * brakeSpeedFactor
+            } else if timestamp < boostUntil {
+                targetSpeed = boostSpeed
+            } else {
+                targetSpeed = cruiseSpeed
+            }
             let speedStep = acceleration * step
             speed += min(max(targetSpeed - speed, -speedStep), speedStep)
-            speed = max(speed, cruiseSpeed * 0.85)
+            // Cruise never drops below 85%; a brake is allowed to crawl to its target.
+            speed = max(speed, min(targetSpeed, cruiseSpeed * 0.85))
 
             head.x += cos(heading) * speed * step
             head.y += sin(heading) * speed * step
@@ -944,9 +964,41 @@ final class WordSnakeEngine {
         )
     }
 
-    func tryBoost() {
-        guard !isDead else { return }
-        boostRequested = true
+    /// Last speed override wins: starting a boost clears a live brake, and the reverse.
+    @discardableResult
+    func tryBoost() -> Bool {
+        guard !isDead, !hasWon else { return false }
+        let now = lastTimestamp ?? Date().timeIntervalSinceReferenceDate
+        guard now >= boostReadyAt else { return false }
+        brakeUntil = 0
+        boostUntil = now + boostDuration
+        boostReadyAt = boostUntil + boostCooldown
+        refreshSpeedButtons(at: now)
+        return true
+    }
+
+    @discardableResult
+    func tryBrake() -> Bool {
+        guard !isDead, !hasWon else { return false }
+        let now = lastTimestamp ?? Date().timeIntervalSinceReferenceDate
+        guard now >= brakeReadyAt else { return false }
+        boostUntil = 0
+        brakeUntil = now + brakeDuration
+        brakeReadyAt = brakeUntil + brakeCooldown
+        refreshSpeedButtons(at: now)
+        return true
+    }
+
+    var isBraking: Bool {
+        let now = lastTimestamp ?? Date().timeIntervalSinceReferenceDate
+        return now < brakeUntil
+    }
+
+    private func refreshSpeedButtons(at timestamp: TimeInterval) {
+        let boostReady = !isDead && !hasWon && timestamp >= boostReadyAt
+        let brakeReady = !isDead && !hasWon && timestamp >= brakeReadyAt
+        if canBoost != boostReady { canBoost = boostReady }
+        if canBrake != brakeReady { canBrake = brakeReady }
     }
 
     // MARK: Death
@@ -962,6 +1014,10 @@ final class WordSnakeEngine {
         desiredHeading = nil
         timeScale = 1
         canPurge = false
+        canBoost = false
+        canBrake = false
+        boostUntil = 0
+        brakeUntil = 0
         purgeWaveIndex = nil
         breakApart()
         speed = 0
