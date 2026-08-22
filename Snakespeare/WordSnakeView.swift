@@ -282,10 +282,21 @@ struct WordSnakeView: View {
             .scaledToFit()
             .foregroundStyle(.white)
             .frame(width: cornerIconSize, height: cornerIconSize)
+            // Pause’s artwork sits smaller in its viewBox; pull play/boost down to that ink size.
+            .scaleEffect(cornerIconOpticalScale(for: name))
             .rotationEffect(.degrees(rotation))
             .frame(width: cornerHitSize, height: cornerHitSize)
             .contentShape(Rectangle())
             .background(Color.white.opacity(0.001))
+    }
+
+    /// Play and boost SVGs fill more of their 24×24 box than pause; scale them to the same ink size.
+    private func cornerIconOpticalScale(for name: String) -> CGFloat {
+        switch name {
+        case "play": return 0.62
+        case "boost": return 0.58
+        default: return 1
+        }
     }
 
     private var textHintCap: Int {
