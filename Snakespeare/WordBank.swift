@@ -5,9 +5,10 @@
 
 import Foundation
 
-/// Deals a puzzle word for each run. First-time play is long everyday words so a
-/// run has distance in it; moderate everyday words mix in after a few wins. Hard and
-/// Expert join later. Letter-spawn mix is untouched — this only picks the word.
+/// Deals a puzzle word for each run. New players get a short consecutive opening
+/// of long everyday words so the first runs have distance in them; moderate words
+/// mix in after a few wins. Hard and Expert join later. Letter-spawn mix is
+/// untouched — this only picks the word.
 final class WordBank {
     static let shared = WordBank()
 
@@ -41,30 +42,56 @@ final class WordBank {
 
     private let catalog: [Entry]
     private var remaining: [[Character]] = []
+    /// How many opening long-words have already been dealt to this install.
+    private var openingCursor: Int
 
     private var moderateWins: Int
     private var totalWins: Int
+    private var solvedWords: Set<String>
 
     private let moderateWinsKey = "snakespeare.moderateWins"
     private let totalWinsKey = "snakespeare.totalWins"
+    private let solvedWordsKey = "snakespeare.solvedWords"
+    private let openingCursorKey = "snakespeare.openingCursor"
+    /// Same key DailyProgress uses; presence means this install already had a day dealt.
+    private let dailyWordKey = "snakespeare.daily.word"
 
     private init() {
         let defaults = UserDefaults.standard
         moderateWins = defaults.integer(forKey: moderateWinsKey)
         totalWins = defaults.integer(forKey: totalWinsKey)
+        solvedWords = Set(defaults.stringArray(forKey: solvedWordsKey) ?? [])
 
         catalog = Self.buildCatalog()
-        remaining = activePool().shuffled()
+
+        if defaults.object(forKey: openingCursorKey) == nil {
+            let returning = totalWins > 0
+                || !solvedWords.isEmpty
+                || defaults.string(forKey: dailyWordKey) != nil
+            openingCursor = returning ? Self.openingPuzzles.count : 0
+            defaults.set(openingCursor, forKey: openingCursorKey)
+        } else {
+            openingCursor = defaults.integer(forKey: openingCursorKey)
+        }
+
+        remaining = shuffledPool(excludingOpening: openingCursor < Self.openingPuzzles.count)
     }
 
     func next(avoiding previous: [Character]? = nil) -> [Character] {
+        if openingCursor < Self.openingPuzzles.count {
+            let letters = Array(Self.openingPuzzles[openingCursor].word)
+            openingCursor += 1
+            UserDefaults.standard.set(openingCursor, forKey: openingCursorKey)
+            remaining.removeAll { $0 == letters }
+            return letters
+        }
         if remaining.isEmpty {
-            remaining = activePool().shuffled()
+            remaining = shuffledPool(excludingOpening: false)
         }
         if let previous {
             remaining.removeAll { $0 == previous }
             if remaining.isEmpty {
-                remaining = activePool().filter { $0 != previous }.shuffled()
+                remaining = shuffledPool(excludingOpening: false).filter { $0 != previous }
             }
         }
         guard !remaining.isEmpty else {
@@ -78,6 +105,11 @@ final class WordBank {
     }
 
     func recordWin(for word: [Character]) {
+        let key = String(word)
+        guard !solvedWords.contains(key) else { return }
+        solvedWords.insert(key)
+        UserDefaults.standard.set(Array(solvedWords), forKey: solvedWordsKey)
+
         let hadModerate = isModerateUnlocked
         let hadHard = isHardUnlocked
         let hadExpert = isExpertUnlocked
@@ -94,7 +126,13 @@ final class WordBank {
             || (!hadHard && isHardUnlocked)
             || (!hadExpert && isExpertUnlocked) {
             let already = Set(remaining)
-            let extras = activePool().filter { !already.contains($0) && $0 != word }.shuffled()
+            let stillOpening = openingCursor < Self.openingPuzzles.count
+            let opening = Set(Self.openingPuzzles.map { Array($0.word) })
+            let extras = activePool().filter { letters in
+                !already.contains(letters)
+                    && letters != word
+                    && !(stillOpening && opening.contains(letters))
+            }.shuffled()
             remaining.append(contentsOf: extras)
         }
     }
@@ -102,6 +140,13 @@ final class WordBank {
     private var isModerateUnlocked: Bool { totalWins >= Self.moderateUnlockWins }
     private var isHardUnlocked: Bool { moderateWins >= Self.hardUnlockWins }
     private var isExpertUnlocked: Bool { totalWins >= Self.expertUnlockWins }
+
+    private func shuffledPool(excludingOpening: Bool) -> [[Character]] {
+        let opening = Set(Self.openingPuzzles.map { Array($0.word) })
+        return activePool()
+            .filter { !excludingOpening || !opening.contains($0) }
+            .shuffled()
+    }
 
     private func activePool() -> [[Character]] {
         catalog.compactMap { entry in
@@ -120,7 +165,7 @@ final class WordBank {
 
     private static func buildCatalog() -> [Entry] {
         let source: [(Tier, [Puzzle])] = [
-            (.easy, easyPuzzles),
+            (.easy, openingPuzzles + easyPuzzles),
             (.moderate, moderatePuzzles),
             (.hard, hardPuzzles),
             (.expert, expertPuzzles),

@@ -5,13 +5,29 @@
 
 import SwiftUI
 import UIKit
+import RevenueCat
+import RevenueCatUI
 
 struct WordSnakeView: View {
-    @State private var engine = WordSnakeEngine()
+    @State private var engine: WordSnakeEngine
     @State private var music = GameMusicPlayer()
     @State private var visibleHint: String?
     @State private var hintTask: Task<Void, Never>?
+    /// Text clues used this run. Past `TierRules.textHintsPerGame`, further taps reveal letters.
+    @State private var hintsUsedThisRun = 0
+    @State private var purgesUsedThisRun = 0
+    @State private var extraHintsUnlocked = false
+    @State private var letterHintsUnlocked = false
+    @State private var extraPurgesUnlocked = false
+    @State private var pendingAd: AdUnlock?
+    @State private var showPaywall = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ProStore.self) private var proStore
+    @Environment(DailyProgress.self) private var daily
+
+    init(startingWord: [Character]) {
+        _engine = State(initialValue: WordSnakeEngine(word: startingWord))
+    }
 
     /// Generous graph-paper spacing so motion reads even on empty stretches of the map.
     private let gridSpacing: CGFloat = 52
@@ -56,11 +72,7 @@ struct WordSnakeView: View {
                 isGameOver: engine.isDead || engine.hasWon,
                 onSteer: { engine.desiredHeading = $0 },
                 onBoost: { engine.tryBoost() },
-                onRetry: {
-                    endHint()
-                    engine.reset()
-                    music.play()
-                },
+                onRetry: { requestNextRun() },
                 onPlayTouch: {
                     if visibleHint != nil { endHint() }
                 }
@@ -131,6 +143,38 @@ struct WordSnakeView: View {
                 music.pause()
             }
         }
+        .sheet(item: $pendingAd) { unlock in
+            AdUnlockSheet(
+                unlock: unlock,
+                onWatched: { grant(unlock) },
+                onGoPro: {
+                    pendingAd = nil
+                    Task { @MainActor in
+                        showPaywall = true
+                    }
+                }
+            )
+        }
+        .sheet(isPresented: $showPaywall, onDismiss: {
+            Task { await proStore.refresh() }
+        }) {
+            PaywallView(displayCloseButton: true)
+                .onPurchaseCompleted { customerInfo in
+                    proStore.apply(customerInfo)
+                    Task {
+                        await proStore.refresh()
+                        if proStore.isPro { showPaywall = false }
+                    }
+                }
+                .onRestoreCompleted { customerInfo in
+                    proStore.apply(customerInfo)
+                    Task {
+                        await proStore.refresh()
+                        if proStore.isPro { showPaywall = false }
+                    }
+                }
+                .preferredColorScheme(.dark)
+        }
     }
 
     /// Wordle-style slots: a collected letter lights up the block it belongs to, wherever that is.
@@ -152,7 +196,7 @@ struct WordSnakeView: View {
     }
 
     private var purgeButton: some View {
-        Button(action: { engine.tryPurge() }) {
+        Button(action: requestPurge) {
             Image("puke")
                 .renderingMode(.template)
                 .resizable()
@@ -164,8 +208,8 @@ struct WordSnakeView: View {
                 .background(Color.white.opacity(0.001))
         }
         .buttonStyle(.plain)
-        .disabled(!isPlaying || !engine.canPurge)
-        .opacity(isPlaying && engine.canPurge ? 1 : 0.28)
+        .disabled(!purgeButtonEnabled)
+        .opacity(purgeButtonEnabled ? 1 : 0.28)
         .accessibilityLabel("Purge")
     }
 
@@ -179,18 +223,106 @@ struct WordSnakeView: View {
                 .frame(width: 22, height: 22)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
-                // Opaque enough that SwiftUI owns the hit, instead of passing it to UIKit.
                 .background(Color.white.opacity(0.001))
         }
         .buttonStyle(.plain)
-        .disabled(!isPlaying)
-        .opacity(isPlaying ? 1 : 0.28)
+        .disabled(!hintButtonEnabled)
+        .opacity(hintButtonEnabled || visibleHint != nil ? 1 : 0.28)
         .accessibilityLabel("Hint")
     }
 
+    private var textHintCap: Int {
+        proStore.isPro || extraHintsUnlocked ? TierRules.textHintsPerGame : TierRules.freeTextHints
+    }
+
+    private var letterHintsAllowed: Bool {
+        proStore.isPro || letterHintsUnlocked
+    }
+
+    private var purgeCap: Int {
+        proStore.isPro || extraPurgesUnlocked ? TierRules.purgesPerGame : TierRules.freePurges
+    }
+
+    private var purgeButtonEnabled: Bool {
+        guard isPlaying, engine.canPurge else { return false }
+        if purgesUsedThisRun < purgeCap { return true }
+        return !proStore.isPro && !extraPurgesUnlocked && purgesUsedThisRun < TierRules.purgesPerGame
+    }
+
+    private var hintButtonEnabled: Bool {
+        guard isPlaying, visibleHint == nil else { return false }
+        if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
+        if letterHintsAllowed {
+            return engine.revealedSlots.count < engine.word.count
+        }
+        return !letterHintsUnlocked
+    }
+
+    private func requestPurge() {
+        guard isPlaying, engine.canPurge else { return }
+        if purgesUsedThisRun >= purgeCap {
+            if !proStore.isPro, !extraPurgesUnlocked {
+                pendingAd = .extraPurges
+            }
+            return
+        }
+        if engine.tryPurge() {
+            purgesUsedThisRun += 1
+        }
+    }
+
+    private func requestNextRun() {
+        endHint()
+        daily.rollIfNeeded()
+        beginNextRun()
+    }
+
+    private func beginNextRun() {
+        endHint()
+        hintsUsedThisRun = 0
+        purgesUsedThisRun = 0
+        extraHintsUnlocked = false
+        letterHintsUnlocked = false
+        extraPurgesUnlocked = false
+        engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
+        music.play()
+    }
+
+    private func grant(_ unlock: AdUnlock) {
+        pendingAd = nil
+        Task { @MainActor in
+            switch unlock {
+            case .extraHints:
+                extraHintsUnlocked = true
+                showHint()
+            case .letterHints:
+                letterHintsUnlocked = true
+                showHint()
+            case .extraPurges:
+                extraPurgesUnlocked = true
+                requestPurge()
+            }
+        }
+    }
+
     private func showHint() {
-        guard isPlaying else { return }
-        visibleHint = WordHints.shared.next(for: engine.word)
+        guard isPlaying, visibleHint == nil else { return }
+
+        if hintsUsedThisRun < TierRules.textHintsPerGame {
+            if hintsUsedThisRun >= textHintCap {
+                pendingAd = .extraHints
+                return
+            }
+            visibleHint = WordHints.shared.clue(for: engine.word, at: hintsUsedThisRun)
+        } else if letterHintsAllowed {
+            guard let letter = engine.revealNextLetterFromHint() else { return }
+            visibleHint = String(letter)
+        } else {
+            pendingAd = .letterHints
+            return
+        }
+        hintsUsedThisRun += 1
+
         engine.timeScale = hintWorldRate
         music.setPlaybackRate(hintMusicRate)
         hintTask?.cancel()
@@ -324,5 +456,7 @@ struct WordSnakeView: View {
 }
 
 #Preview {
-    WordSnakeView()
+    WordSnakeView(startingWord: Array("lantern"))
+        .environment(ProStore())
+        .environment(DailyProgress())
 }

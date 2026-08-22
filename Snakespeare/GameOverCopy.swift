@@ -57,6 +57,11 @@ enum GameOverCopy {
         breakingSentences(draw(from: win, deck: &winDeck, last: &lastWin))
     }
 
+    /// Used when the player spent every text clue, then took every leftover letter from hint.
+    static func copiedWinLine() -> String {
+        breakingSentences("Congratulations! Thou hast successfully copied what I told thee, letter by letter.")
+    }
+
     static func line(collectedBeyondSeed: Int, snakeLetters: Int, remaining: Int) -> String {
         if collectedBeyondSeed <= 1 {
             let count = snakeLetters <= 2 ? "Two" : "Three"

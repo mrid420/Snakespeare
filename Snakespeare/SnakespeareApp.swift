@@ -9,6 +9,10 @@ import SwiftUI
 
 @main
 struct SnakespeareApp: App {
+    init() {
+        RevenueCatConfig.configureIfNeeded()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

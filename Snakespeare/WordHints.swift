@@ -5,25 +5,22 @@
 
 import Foundation
 
-/// One-line clues for the live puzzle word. Each tap deals the next unused line.
-/// Six clues per word, hardest first, from the WordBank entry. Extra taps stay
-/// on the easiest line. None of the six name letters, counts, or positions.
+/// One-line clues for the live puzzle word. Six clues per word, hardest first,
+/// from the WordBank entry. After those are spent, further hint taps reveal
+/// remaining letters one by one (handled by the engine).
 final class WordHints {
     static let shared = WordHints()
 
     static let hintCount = 6
 
-    private var cursors: [String: Int] = [:]
-
     private init() {}
 
-    func next(for word: [Character]) -> String {
-        let key = String(word)
+    /// Clue at `index` for `word` (0 = hardest). Indices past the bank fall back to the easiest line.
+    func clue(for word: [Character], at index: Int) -> String {
         let sourced = WordBank.shared.hints(for: word)
         let hints = Array((sourced.isEmpty ? Self.generic : sourced).prefix(Self.hintCount))
-        let index = cursors[key] ?? 0
-        cursors[key] = index + 1
-        return hints[min(index, hints.count - 1)]
+        guard !hints.isEmpty else { return Self.generic[min(index, Self.generic.count - 1)] }
+        return hints[min(max(index, 0), hints.count - 1)]
     }
 
     private static let generic: [String] = [

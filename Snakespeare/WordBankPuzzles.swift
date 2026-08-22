@@ -6,6 +6,68 @@
 import Foundation
 
 extension WordBank {
+    /// First words for a new install: long everyday English so the opening runs
+    /// have distance. Free players see one per personal 24-hour day; Pro sees them in
+    /// order across the first runs. After that they mix into the easy pool.
+    static let openingPuzzles: [Puzzle] = [
+        Puzzle("watermelon", [
+            "A picnic fruit the size of a bowling ball: striped rind, red flesh, mostly juice.",
+            "A large green-striped melon with sweet red inside and black seeds.",
+            "A big summer melon.",
+            "Four syllables, with the weight on the first beat.",
+            "We cut a cold ___ at the picnic and it dripped everywhere.",
+            "It is a large striped melon, not a cantaloupe.",
+        ]),
+        Puzzle("flashlight", [
+            "A pocket lamp you click on when the room goes dark.",
+            "A small handheld electric torch powered by batteries.",
+            "A battery torch.",
+            "A compound of two everyday words; two beats, stress on the first.",
+            "Keep a ___ in the drawer for when the power fails.",
+            "It is a handheld electric light, not a candle.",
+        ]),
+        Puzzle("helicopter", [
+            "An aircraft that lifts straight up, with a spinning rotor instead of wings.",
+            "A flying machine with overhead rotors that can hover in place.",
+            "A rotorcraft.",
+            "Four syllables, with the weight on the first beat.",
+            "The rescue ___ hovered over the roof.",
+            "It is an aircraft that hovers, not a plane that needs a runway.",
+        ]),
+        Puzzle("grasshopper", [
+            "A green jumper that fiddles its legs and chews through a garden.",
+            "A plant-eating insect with long hind legs made for leaping.",
+            "A leaping insect.",
+            "A compound of two everyday words; three beats, stress on the first.",
+            "A ___ sprang out of the tall grass as we walked.",
+            "It is a jumping insect, not a cricket — though they are cousins.",
+        ]),
+        Puzzle("marshmallow", [
+            "A white sugar puff you toast until it catches, then eat anyway.",
+            "A soft, spongy sweet made of sugar, often toasted over a fire.",
+            "A campfire sweet.",
+            "Three syllables, with the weight on the first beat.",
+            "She toasted a ___ until it was brown and sticky.",
+            "It is a squishy white candy, not a vegetable — despite the name.",
+        ]),
+        Puzzle("playground", [
+            "The schoolyard kit of swings, slides, and scraped knees.",
+            "An outdoor play area with swings, slides, and climbing frames.",
+            "A kids' play park.",
+            "A compound of two everyday words; two beats, stress on the first.",
+            "After lunch the class ran out to the ___.",
+            "It is a place built for children to play, not a sports stadium.",
+        ]),
+        Puzzle("thunderstorm", [
+            "A storm that stacks rain, lightning, and a boom in the same hour.",
+            "A rainstorm with thunder and lightning.",
+            "A lightning storm.",
+            "A compound of two everyday words; three beats, stress on the first.",
+            "We waited under the porch until the ___ passed.",
+            "It is a storm with thunder and lightning, not just a shower.",
+        ]),
+    ]
+
     static let easyPuzzles: [Puzzle] = [
         Puzzle("lantern", [
             "A pocket of fire you are allowed to carry through the dark.",

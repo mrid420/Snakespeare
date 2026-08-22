@@ -244,10 +244,10 @@ final class WordSnakeEngine {
     /// Last prefix length already flagged for an empty decoy set, so the warning fires once.
     private var loggedEmptyDecoyPrefix: Int?
 
-    init(seedLength: Int = 2, fontSize: CGFloat = 48) {
+    init(word: [Character]? = nil, seedLength: Int = 2, fontSize: CGFloat = 48) {
         font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
-        let chosen = WordBank.shared.next()
-        word = chosen
+        let chosen = word ?? WordBank.shared.next()
+        self.word = chosen
         self.seedLength = min(max(seedLength, 1), chosen.count)
         resetProgress()
         spawnFloaters()
@@ -261,6 +261,8 @@ final class WordSnakeEngine {
         revealedSlots = Set(0 ..< seedLength)
         swallowing = []
         purgeWaveIndex = nil
+        letterHintsUsed = 0
+        remainingWhenLetterHintsStarted = nil
         body = word.prefix(seedLength).enumerated().map { slot, character in
             BodyLetter(
                 character: character,
@@ -285,6 +287,12 @@ final class WordSnakeEngine {
         word.indices.first { slot in
             word[slot] == character && !revealedSlots.contains(slot)
         }
+    }
+
+    /// True when every letter still missing at the first letter-hint was then given by hint.
+    private var copiedEveryRemainingLetter: Bool {
+        guard let remaining = remainingWhenLetterHintsStarted, remaining > 0 else { return false }
+        return letterHintsUsed == remaining
     }
 
     /// Letters still committed to the chain. A letter already leaving — shoved or purged — is not.
@@ -328,7 +336,9 @@ final class WordSnakeEngine {
         if revealedSlots.count == word.count {
             hasWon = true
             desiredHeading = nil
-            epitaph = GameOverCopy.winLine()
+            epitaph = copiedEveryRemainingLetter
+                ? GameOverCopy.copiedWinLine()
+                : GameOverCopy.winLine()
             WordBank.shared.recordWin(for: word)
         }
     }
@@ -540,16 +550,38 @@ final class WordSnakeEngine {
         body.lastIndex { $0.slot == nil && $0.departure == nil && !$0.isPurging }
     }
 
+    /// Letters given by hint after the six text clues; compared with `remainingWhenLetterHintsStarted` for the copied-win line.
+    private var letterHintsUsed = 0
+    /// Unclaimed slots at the first letter-hint tap. Nil until that tap.
+    private var remainingWhenLetterHintsStarted: Int?
+
+    /// After the six text clues are spent, a hint tap reveals the next unclaimed letter in order
+    /// (left to right), swallowing it into the chain the same way a field letter would.
+    @discardableResult
+    func revealNextLetterFromHint() -> Character? {
+        guard !isDead, !hasWon else { return nil }
+        guard let slot = word.indices.first(where: { !revealedSlots.contains($0) }) else { return nil }
+        if remainingWhenLetterHintsStarted == nil {
+            remainingWhenLetterHintsStarted = word.count - revealedSlots.count
+        }
+        letterHintsUsed += 1
+        let character = word[slot]
+        swallow(character)
+        return character
+    }
+
     /// Starts a swallow-swell from mid-chain toward the tail, then drops that one letter off the back.
-    func tryPurge() {
-        guard !isDead, !hasWon else { return }
-        guard purgeWaveIndex == nil else { return }
-        guard let target = firstPurgeableIndex else { return }
+    @discardableResult
+    func tryPurge() -> Bool {
+        guard !isDead, !hasWon else { return false }
+        guard purgeWaveIndex == nil else { return false }
+        guard let target = firstPurgeableIndex else { return false }
         body[target].isPurging = true
         let start = min(body.count / 2, target)
         body[start].purgePulse = 0
         purgeWaveIndex = start
         refreshCanPurge()
+        return true
     }
 
     private func refreshCanPurge() {
@@ -643,11 +675,12 @@ final class WordSnakeEngine {
         }
 
         if isFirstLayout {
-            reset()
+            reset(to: word)
         }
     }
 
-    func reset() {
+    /// Pass a word to replay it (free daily). Omit to deal a new one (Pro).
+    func reset(to word: [Character]? = nil) {
         guard viewportSize != .zero else { return }
         isDead = false
         epitaph = nil
@@ -659,7 +692,11 @@ final class WordSnakeEngine {
         timeScale = 1
         speed = cruiseSpeed
         heading = .pi
-        word = WordBank.shared.next(avoiding: word)
+        if let word {
+            self.word = word
+        } else {
+            self.word = WordBank.shared.next(avoiding: self.word)
+        }
         loggedEmptyDecoyPrefix = nil
         resetProgress()
         // Spawn at the center of the world so the body has room in every direction.
