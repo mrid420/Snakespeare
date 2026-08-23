@@ -20,6 +20,7 @@ struct WordSnakeView: View {
     @State private var letterHintsUnlocked = false
     @State private var extraPurgesUnlocked = false
     @State private var isPaused = false
+    @State private var showSettings = false
     /// When the live clue should drop. Frozen into `hintRemaining` while paused.
     @State private var hintDeadline: Date?
     @State private var hintRemaining: TimeInterval?
@@ -30,9 +31,12 @@ struct WordSnakeView: View {
     @Environment(ProStore.self) private var proStore
     @Environment(DailyProgress.self) private var daily
 
-    init(mode: GameMode = .dailyWord, startingWord: [Character]) {
+    var onHome: () -> Void
+
+    init(mode: GameMode = .dailyWord, startingWord: [Character], onHome: @escaping () -> Void = {}) {
         _engine = State(initialValue: WordSnakeEngine(mode: mode, word: mode == .dailyWord ? startingWord : nil))
         _scoreTracker = State(initialValue: RunScoreTracker(wordLength: mode == .dailyWord ? startingWord.count : 0))
+        self.onHome = onHome
     }
 
     /// Score label is 20% smaller than the previous HUD size (0.8 × 0.8 of the body font).
@@ -43,9 +47,9 @@ struct WordSnakeView: View {
     /// Generous graph-paper spacing so motion reads even on empty stretches of the map.
     private let gridSpacing: CGFloat = 52
     private let gridDotRadius: CGFloat = 1.15
-    /// Wall-clock seconds a clue stays up. World and music crawl for the same window.
+    /// Wall-clock seconds a clue stays up. Text clues also slow the world and music.
     private let hintHold: TimeInterval = 4
-    /// Simulation rate while a hint is showing — about a fifth of cruise.
+    /// Simulation rate while a text clue is showing — about a fifth of cruise.
     private let hintWorldRate: CGFloat = 0.2
     /// AVAudioPlayer’s floor; pitch drops with it so the track kneels with the snake.
     private let hintMusicRate: Float = 0.5
@@ -93,11 +97,9 @@ struct WordSnakeView: View {
                 isPaused: isPaused,
                 onSteer: { engine.desiredHeading = $0 },
                 onBrake: { requestBrake() },
-                onRetry: { requestNextRun() },
                 onPlayTouch: {
                     if visibleHint != nil { endHint() }
-                },
-                onResume: { setPaused(false) }
+                }
             )
             .allowsHitTesting(true)
 
@@ -163,24 +165,24 @@ struct WordSnakeView: View {
             .padding(.top, cornerTop)
             .padding(.bottom, cornerBottom)
 
-            if isPaused, !engine.isDead, !engine.hasWon, !engine.isTimeUp {
-                Text("paused · tap to resume")
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+            if isPaused, isPlaying {
+                PauseMenuOverlay(
+                    onResume: { setPaused(false) },
+                    onHome: { goHome() },
+                    onSettings: { showSettings = true }
+                )
+                .zIndex(10)
             }
 
-            if engine.isDead || engine.hasWon || engine.isTimeUp {
-                Text(engine.epitaph ?? (engine.hasWon ? "solved · tap to play again" : "tap to retry"))
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+            if !isPlaying {
+                GameOverOverlay(
+                    epitaph: engine.epitaph,
+                    didWin: engine.hasWon,
+                    onPlayAgain: { requestNextRun() },
+                    onHome: { goHome() },
+                    onSettings: { showSettings = true }
+                )
+                .zIndex(10)
             }
         }
         .background(.black)
@@ -232,6 +234,11 @@ struct WordSnakeView: View {
         }
         .task { await proStore.refresh() }
         .proPaywall(isPresented: $showPaywall)
+        .alert("Settings", isPresented: $showSettings) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Settings will be available in a future update.")
+        }
         .onAppear { wireScoreTracking() }
         .onChange(of: engine.hasWon) { _, won in
             if won { finishRunIfNeeded(didWin: true) }
@@ -413,9 +420,13 @@ struct WordSnakeView: View {
         }
     }
 
+    private var isShowingTextHint: Bool {
+        visibleHint != nil && hintsUsedThisRun <= TierRules.textHintsPerGame
+    }
+
     private func syncMusicRate() {
         guard isPlaying, !isPaused else { return }
-        if visibleHint != nil || engine.isBraking {
+        if isShowingTextHint || engine.isBraking {
             music.setPlaybackRate(hintMusicRate)
         } else {
             music.setPlaybackRate(1)
@@ -423,10 +434,10 @@ struct WordSnakeView: View {
     }
 
     private func requestPurge() {
-        guard isPlaying, !isPaused, engine.canPurge else { return }
+        guard isPlaying, engine.canPurge else { return }
         if engine.mode != .timeAttack, purgesUsedThisRun >= purgeCap {
             if !proStore.isPro, !extraPurgesUnlocked {
-                pendingAd = .extraPurges
+                presentAdUnlock(.extraPurges)
             }
             return
         }
@@ -443,6 +454,14 @@ struct WordSnakeView: View {
         isPaused = false
         daily.rollIfNeeded()
         beginNextRun()
+    }
+
+    private func goHome() {
+        endHint()
+        brakeMusicTask?.cancel()
+        brakeMusicTask = nil
+        music.stop()
+        onHome()
     }
 
     private func beginNextRun() {
@@ -545,51 +564,63 @@ struct WordSnakeView: View {
         }
     }
 
+    private func presentAdUnlock(_ unlock: AdUnlock) {
+        setPaused(true)
+        pendingAd = unlock
+    }
+
     private func grant(_ unlock: AdUnlock) {
         pendingAd = nil
-        Task { @MainActor in
-            switch unlock {
-            case .extraHints:
-                extraHintsUnlocked = true
-                showHint()
-            case .letterHints:
-                letterHintsUnlocked = true
-                showHint()
-            case .extraPurges:
-                extraPurgesUnlocked = true
-                requestPurge()
-            }
+        switch unlock {
+        case .extraHints:
+            extraHintsUnlocked = true
+            showHint()
+        case .letterHints:
+            letterHintsUnlocked = true
+            showHint()
+        case .extraPurges:
+            extraPurgesUnlocked = true
+            requestPurge()
         }
     }
 
     private func showHint() {
-        guard isPlaying, !isPaused, visibleHint == nil else { return }
+        guard isPlaying, visibleHint == nil else { return }
 
+        let isTextHint: Bool
         if hintsUsedThisRun < TierRules.textHintsPerGame {
             if hintsUsedThisRun >= textHintCap {
-                pendingAd = .extraHints
+                presentAdUnlock(.extraHints)
                 return
             }
             visibleHint = WordHints.shared.clue(for: engine.word, at: hintsUsedThisRun)
+            isTextHint = true
         } else if letterHintsAllowed {
             guard let letter = engine.revealNextLetterFromHint() else { return }
             visibleHint = String(letter)
+            isTextHint = false
         } else {
-            pendingAd = .letterHints
+            presentAdUnlock(.letterHints)
             return
         }
         hintsUsedThisRun += 1
         scoreTracker.recordHint()
 
-        engine.timeScale = hintWorldRate
-        music.setPlaybackRate(hintMusicRate)
+        if isTextHint {
+            engine.timeScale = hintWorldRate
+            music.setPlaybackRate(hintMusicRate)
+        }
         hintRemaining = hintHold
         hintDeadline = Date().addingTimeInterval(hintHold)
         hintTask?.cancel()
-        hintTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(hintHold))
-            guard !Task.isCancelled else { return }
-            endHint()
+        if isPaused {
+            freezeHintClock()
+        } else {
+            hintTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(hintHold))
+                guard !Task.isCancelled else { return }
+                endHint()
+            }
         }
     }
 

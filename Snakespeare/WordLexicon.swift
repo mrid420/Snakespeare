@@ -22,6 +22,7 @@ final class WordLexicon {
     /// Load the dictionary while the start menu is up so Time Attack does not hitch on tap.
     static func prewarm() {
         _ = bundled
+        _ = bundled.playableNextLetters(after: [], minLength: 3, maxLength: 12)
     }
 
     private let root = Node()

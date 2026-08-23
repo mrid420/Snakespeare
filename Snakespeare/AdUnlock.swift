@@ -37,6 +37,9 @@ struct AdUnlockSheet: View {
     var onWatched: () -> Void
     var onGoPro: () -> Void
 
+    @State private var ads = RewardedAdManager.shared
+    @State private var showAdError = false
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -49,19 +52,20 @@ struct AdUnlockSheet: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
-                Text("Ad placeholder")
+                Text(statusMessage)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.35))
-                Button("Watch ad", action: onWatched)
+                Button(watchButtonTitle, action: watchAd)
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.white.opacity(watchButtonEnabled ? 0.9 : 0.45))
                     .padding(.horizontal, 28)
                     .padding(.vertical, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(.white.opacity(0.45), lineWidth: 1)
+                            .stroke(.white.opacity(watchButtonEnabled ? 0.45 : 0.2), lineWidth: 1)
                     )
                     .buttonStyle(.plain)
+                    .disabled(!watchButtonEnabled)
                 Button("Go Pro", action: onGoPro)
                     .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.45))
@@ -70,5 +74,42 @@ struct AdUnlockSheet: View {
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.medium])
+        .onAppear {
+            ads.loadIfNeeded()
+        }
+        .alert("Ad unavailable", isPresented: $showAdError) {
+            Button("Retry") { ads.loadIfNeeded() }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Couldn't load a rewarded ad. Check your connection and try again.")
+        }
+    }
+
+    private var statusMessage: String {
+        switch ads.state {
+        case .idle, .loading: "Loading ad…"
+        case .ready: "Ad ready"
+        case .failed: "Couldn't load ad — tap Watch ad to retry"
+        }
+    }
+
+    private var watchButtonTitle: String {
+        ads.state == .loading ? "Loading…" : "Watch ad"
+    }
+
+    private var watchButtonEnabled: Bool {
+        ads.state == .ready || ads.state == .failed
+    }
+
+    private func watchAd() {
+        if ads.state == .failed {
+            ads.loadIfNeeded()
+            return
+        }
+        guard ads.showRewardedAd(onReward: onWatched) else {
+            showAdError = true
+            ads.loadIfNeeded()
+            return
+        }
     }
 }

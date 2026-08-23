@@ -23,7 +23,9 @@ struct ContentView: View {
     var body: some View {
         Group {
             if hasStarted {
-                WordSnakeView(mode: runMode, startingWord: runWord)
+                WordSnakeView(mode: runMode, startingWord: runWord) {
+                    hasStarted = false
+                }
             } else {
                 StartScreen { mode in
                     runMode = mode

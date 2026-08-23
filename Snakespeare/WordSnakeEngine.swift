@@ -468,12 +468,13 @@ final class WordSnakeEngine {
     private var timeAttackMixPrefixes: [[Character]] {
         let letters = timeAttackUnscoredSequence()
         let chain = timeAttackWalkPrefix(letters)
-        guard !wordsScored.isEmpty, letters.count > 1 else { return [chain] }
-        let fresh = timeAttackWalkPrefix(Array(letters.dropFirst()))
-        let chainBroken = chain.count < letters.count
-        if chainBroken {
-            return fresh.isEmpty ? [chain] : [fresh]
+        guard !wordsScored.isEmpty else { return [chain] }
+        // After any scored word, a newly eaten letter can start a fresh word (`zoo` + `m`)
+        // even when the leftover seed plus that letter is also a real prefix (`om`).
+        if letters.count <= 1 {
+            return [chain, []]
         }
+        let fresh = timeAttackWalkPrefix(Array(letters.dropFirst()))
         var prefixes = [chain]
         if !fresh.isEmpty {
             prefixes.append(fresh)
@@ -1021,10 +1022,14 @@ final class WordSnakeEngine {
         fillTrailBehindHead()
         updateCamera()
         layoutGlyphs()
-        // Relayout the whole field each run. Keeping it across retries hollows out
-        // spawn: opening keepout recycles those letters far away, and they never return.
-        spawnFloaters()
-        populateOpeningView()
+        // Relayout the field each run. Time Attack plants the opening view only so the tap
+        // is instant; the rest of the world fills in over the following frames.
+        if mode == .timeAttack {
+            spawnTimeAttackOpeningField()
+        } else {
+            spawnFloaters()
+            populateOpeningView()
+        }
         // First view of this run: stamp the mix on (and just around) the camera before anything draws.
         refreshNearbyFloaterLetters(includingOnScreen: true)
     }
@@ -1207,10 +1212,15 @@ final class WordSnakeEngine {
         guard step > 0 else { return }
 
         updateFloaters(step: step)
+        fillTimeAttackFieldIfNeeded()
         guard !isDead else { return }
 
         if mode == .timeAttack, !hasWon, !isDead {
-            tickTimeAttack(step: TimeInterval(step))
+            // Brake crawls the snake in speed, not timeScale — scale the clock to match.
+            let clockStep = timestamp < brakeUntil
+                ? TimeInterval(step) * TimeInterval(brakeSpeedFactor)
+                : TimeInterval(step)
+            tickTimeAttack(step: clockStep)
         }
 
         // A solved word stops the snake, but the chain keeps settling so it reads back in order.
@@ -1434,8 +1444,75 @@ final class WordSnakeEngine {
         return CGPoint(x: cos(bearing) * speed, y: sin(bearing) * speed)
     }
 
-        /// Lays the field on a jittered hexagonal lattice so coverage is even. Count stays
-        /// at `fieldLetterCount`; the opening camera is filled later by `populateOpeningView()`.
+    private func makeFloater(at position: CGPoint) -> Floater {
+        let fontSize = CGFloat.random(in: floaterMinSize...floaterMaxSize)
+        return Floater(
+            character: floaterAlphabet.randomElement() ?? "a",
+            position: position,
+            velocity: randomDrift(),
+            angle: randomFloaterTilt(),
+            spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
+            fontSize: fontSize,
+            radius: radius(for: fontSize),
+            isDebris: false,
+            life: floaterLife
+        )
+    }
+
+    /// Rim of the opening camera plus a nearby ring — enough to play immediately.
+    private func spawnTimeAttackOpeningField() {
+        let view = CGRect(origin: cameraOrigin, size: viewportSize)
+        let spacing = openingLetterSpacing
+        var sites = hexSites(
+            in: view.insetBy(dx: 28, dy: 28),
+            spacing: spacing,
+            jitter: spacing * 0.16
+        ).filter { site in
+            guard !isInOpeningKeepout(site) else { return false }
+            let toEdge = min(
+                site.x - view.minX,
+                view.maxX - site.x,
+                site.y - view.minY,
+                view.maxY - site.y
+            )
+            return toEdge <= openingEdgeBand
+        }
+
+        let nearby = view.insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
+        var extras = 0
+        var attempts = 0
+        while extras < 220, attempts < 1_800 {
+            attempts += 1
+            let point = randomWorldPoint()
+            guard nearby.contains(point) else { continue }
+            guard !view.contains(point) else { continue }
+            guard !isInOpeningKeepout(point) else { continue }
+            sites.append(point)
+            extras += 1
+        }
+
+        floaters = sites.map { makeFloater(at: $0) }
+    }
+
+    private func fillTimeAttackFieldIfNeeded() {
+        guard mode == .timeAttack, floaters.count < timeAttackFloaterCount else { return }
+        let visible = CGRect(origin: cameraOrigin, size: viewportSize)
+            .insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
+        let add = min(400, timeAttackFloaterCount - floaters.count)
+        floaters.reserveCapacity(timeAttackFloaterCount)
+        var added = 0
+        var attempts = 0
+        while added < add, attempts < add * 8 {
+            attempts += 1
+            let point = randomWorldPoint()
+            guard !visible.contains(point) else { continue }
+            floaters.append(makeFloater(at: point))
+            added += 1
+        }
+    }
+
+    /// Lays the field on a jittered hexagonal lattice so coverage is even. Count stays
+    /// at `fieldLetterCount`; the opening camera is filled later by `populateOpeningView()`.
     private func spawnFloaters() {
         let limit = worldRadius - 80
         let spacing = packedFloaterSpacing * 0.98
@@ -1472,18 +1549,7 @@ final class WordSnakeEngine {
         }
 
         floaters = sites.map { site in
-            let fontSize = CGFloat.random(in: floaterMinSize...floaterMaxSize)
-            return Floater(
-                character: floaterAlphabet.randomElement() ?? "a",
-                position: site,
-                velocity: randomDrift(),
-                angle: randomFloaterTilt(),
-                spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
-                fontSize: fontSize,
-                radius: radius(for: fontSize),
-                isDebris: false,
-                life: floaterLife
-            )
+            makeFloater(at: site)
         }
     }
 
@@ -1605,13 +1671,16 @@ final class WordSnakeEngine {
         guard mode == .timeAttack, swallowing.isEmpty, !isDead, !hasWon, !isTimeUp else { return }
         guard pendingTimeAttackWordLength == nil else { return }
         let letters = timeAttackUnscoredSequence()
-        if let length = firstPlayableLength(in: letters) {
-            lockTimeAttackWord(length: length, startOffset: 0)
+        let chained = firstPlayableLength(in: letters)
+        let fresh = (!wordsScored.isEmpty && letters.count > 1)
+            ? firstPlayableLength(in: Array(letters.dropFirst()))
+            : nil
+        if let length = fresh {
+            lockTimeAttackWord(length: length, startOffset: 1)
             return
         }
-        if !wordsScored.isEmpty, letters.count > 1,
-           let length = firstPlayableLength(in: Array(letters.dropFirst())) {
-            lockTimeAttackWord(length: length, startOffset: 1)
+        if let length = chained {
+            lockTimeAttackWord(length: length, startOffset: 0)
             return
         }
         retargetTimeAttackBranchesIfPrefixChanged()

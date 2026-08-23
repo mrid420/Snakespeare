@@ -13,22 +13,18 @@ import UIKit
 struct TouchControlOverlay: UIViewRepresentable {
     /// Crashed or solved — either way the next tap starts a fresh run.
     var isGameOver: Bool
-    /// Frozen overlay — swallows steering so a resume tap cannot flick the snake.
+    /// Frozen overlay — swallows steering; resume is handled by the pause menu.
     var isPaused: Bool
     var onSteer: (CGFloat) -> Void
     var onBrake: () -> Void
-    var onRetry: () -> Void
     /// Any play-area touch: tap or drag. Used to drop a live hint and leave slow-mo.
     var onPlayTouch: () -> Void
-    var onResume: () -> Void
 
     func makeUIView(context: Context) -> TouchControlView {
         let view = TouchControlView()
         view.onSteer = onSteer
         view.onBrake = onBrake
-        view.onRetry = onRetry
         view.onPlayTouch = onPlayTouch
-        view.onResume = onResume
         view.isGameOver = isGameOver
         view.isPaused = isPaused
         return view
@@ -37,9 +33,7 @@ struct TouchControlOverlay: UIViewRepresentable {
     func updateUIView(_ uiView: TouchControlView, context: Context) {
         uiView.onSteer = onSteer
         uiView.onBrake = onBrake
-        uiView.onRetry = onRetry
         uiView.onPlayTouch = onPlayTouch
-        uiView.onResume = onResume
         uiView.isGameOver = isGameOver
         uiView.isPaused = isPaused
     }
@@ -48,9 +42,7 @@ struct TouchControlOverlay: UIViewRepresentable {
 final class TouchControlView: UIView {
     var onSteer: ((CGFloat) -> Void)?
     var onBrake: (() -> Void)?
-    var onRetry: (() -> Void)?
     var onPlayTouch: (() -> Void)?
-    var onResume: (() -> Void)?
     var isGameOver = false
     var isPaused = false
 
@@ -99,14 +91,7 @@ final class TouchControlView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
 
-        if isGameOver {
-            onRetry?()
-            joystickOrigin = nil
-            return
-        }
-
-        if isPaused {
-            onResume?()
+        if isGameOver || isPaused {
             joystickOrigin = nil
             return
         }

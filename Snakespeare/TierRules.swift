@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// FREE vs PRO limits. Ads are not wired yet; unlock sheets stand in until an ad SDK lands.
+/// FREE vs PRO limits. Rewarded AdMob unlocks extend free hint/purge caps per run.
 enum TierRules {
     static let textHintsPerGame = 6
     static let freeTextHints = 3

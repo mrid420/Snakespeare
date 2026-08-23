@@ -78,6 +78,7 @@ struct StartScreen: View {
             ScoreStore.ensureCareerSeeded()
             careerScore = ScoreStore.careerScore
             WordLexicon.prewarm()
+            GameMusicPlayer.prewarm()
             await proStore.refresh()
         }
         .proPaywall(isPresented: $showPaywall)

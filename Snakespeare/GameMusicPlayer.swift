@@ -9,10 +9,21 @@ import Foundation
 /// Loops `snakejazz.mp3` while a run is in progress.
 final class GameMusicPlayer {
     private var player: AVAudioPlayer?
+    private static var prepared: AVAudioPlayer?
+
+    /// Decode the track on the start menu so the first run does not wait on I/O.
+    static func prewarm() {
+        guard prepared == nil else { return }
+        prepared = makePlayer()
+    }
 
     func play() {
         if player == nil {
-            prepare()
+            player = Self.prepared
+            Self.prepared = nil
+            if player == nil {
+                player = Self.makePlayer()
+            }
         }
         player?.enableRate = true
         player?.rate = 1
@@ -44,9 +55,8 @@ final class GameMusicPlayer {
         player?.currentTime = 0
     }
 
-    private func prepare() {
-        guard let url = Self.audioURL() else { return }
-
+    private static func makePlayer() -> AVAudioPlayer? {
+        guard let url = audioURL() else { return nil }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -56,9 +66,9 @@ final class GameMusicPlayer {
             player.enableRate = true
             player.rate = 1
             player.prepareToPlay()
-            self.player = player
+            return player
         } catch {
-            self.player = nil
+            return nil
         }
     }
 
