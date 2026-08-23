@@ -102,9 +102,19 @@ struct WordSnakeView: View {
             .allowsHitTesting(true)
 
             VStack {
-                progressBoard
-                    .frame(height: cornerHitSize)
-                    .allowsHitTesting(false)
+                if engine.mode == .timeAttack {
+                    Text(timeAttackClock)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(engine.timeRemainingSeconds <= 10 ? 0.95 : 0.85))
+                        .monospacedDigit()
+                        .frame(height: cornerHitSize)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Time remaining \(timeAttackClock)")
+                } else {
+                    progressBoard
+                        .frame(height: cornerHitSize)
+                        .allowsHitTesting(false)
+                }
                 if let visibleHint {
                     Text(visibleHint)
                         .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -119,19 +129,6 @@ struct WordSnakeView: View {
                         .padding(.horizontal, 20)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .move(edge: .top)))
-                } else if engine.mode == .timeAttack {
-                    Text(timeAttackClock)
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(engine.timeRemainingSeconds <= 10 ? 0.95 : 0.85))
-                        .monospacedDigit()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(.black.opacity(0.62))
-                        )
-                        .allowsHitTesting(false)
-                        .accessibilityLabel("Time remaining \(timeAttackClock)")
                 }
                 Spacer()
                     .allowsHitTesting(false)
@@ -148,8 +145,13 @@ struct WordSnakeView: View {
                 Spacer()
                     .allowsHitTesting(false)
                 ZStack {
-                    scoreLabel
-                        .allowsHitTesting(false)
+                    if engine.mode == .timeAttack {
+                        timeAttackProgress
+                            .allowsHitTesting(false)
+                    } else {
+                        scoreLabel
+                            .allowsHitTesting(false)
+                    }
                     HStack(spacing: 0) {
                         purgeButton
                         Spacer(minLength: 0)
@@ -294,6 +296,16 @@ struct WordSnakeView: View {
             .contentTransition(.numericText())
             .animation(.easeOut(duration: 0.2), value: displayedScore)
             .accessibilityLabel("Score \(displayedScore)")
+    }
+
+    private var timeAttackProgress: some View {
+        Text("\(engine.wordsScored.count)/\(engine.wordGoal)")
+            .font(Font(engine.font.withSize(scoreFontSize)))
+            .foregroundStyle(.white)
+            .monospacedDigit()
+            .contentTransition(.numericText())
+            .animation(.easeOut(duration: 0.2), value: engine.wordsScored.count)
+            .accessibilityLabel("\(engine.wordsScored.count) of \(engine.wordGoal) words")
     }
 
     private var displayedScore: Int {
@@ -469,8 +481,12 @@ struct WordSnakeView: View {
         let finalScore: Int
         if engine.mode == .timeAttack {
             finalScore = didWin ? engine.mode.winPoints : 0
+            if didWin {
+                ScoreStore.addCareerPoints(engine.mode.winPoints)
+            }
         } else {
             finalScore = scoreTracker.score(didWin: didWin)
+            ScoreStore.addCareerPoints(finalScore)
         }
         let label = engine.mode == .timeAttack
             ? (engine.wordsScored.isEmpty ? "time-attack" : engine.wordsScored.joined(separator: ","))

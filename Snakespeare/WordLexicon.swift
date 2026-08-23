@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import NaturalLanguage
 
 /// English words used to bait the field with letters that continue a different
 /// word than the one the snake is spelling.
@@ -17,6 +18,11 @@ final class WordLexicon {
     }
 
     static let bundled = WordLexicon(words: WordLexicon.loadBundledWords())
+
+    /// Load the dictionary while the start menu is up so Time Attack does not hitch on tap.
+    static func prewarm() {
+        _ = bundled
+    }
 
     private let root = Node()
 
@@ -42,8 +48,90 @@ final class WordLexicon {
         return node.isTerminal
     }
 
+    /// Everyday English for Time Attack. Three-letter words must be on the common list
+    /// (`raw` yes, `von` no); longer words just need the dictionary and no proper name.
+    func isPlayableWord(_ letters: [Character]) -> Bool {
+        guard letters.count >= 3, letters.count <= 12 else { return false }
+        guard Set(letters).count >= 2 else { return false }
+        guard letters.contains(where: { Self.vowels.contains($0) }) else { return false }
+        guard isWord(letters) else { return false }
+        let text = String(letters)
+        if let cached = playableCache[text] { return cached }
+        let allowed: Bool
+        if letters.count == 3 {
+            allowed = Self.commonThreeLetterWords.contains(text) && !isProperName(text)
+        } else {
+            allowed = !isProperName(text)
+        }
+        playableCache[text] = allowed
+        return allowed
+    }
+
+    private static let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+
+    private var playableCache: [String: Bool] = [:]
+
+    private func isProperName(_ word: String) -> Bool {
+        let tagged = word.capitalized
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = tagged
+        let (tag, _) = tagger.tag(at: tagged.startIndex, unit: .word, scheme: .nameType)
+        switch tag {
+        case .personalName, .placeName, .organizationName:
+            return true
+        default:
+            return false
+        }
+    }
+
     func isPrefix(_ letters: [Character]) -> Bool {
         node(after: letters[...]) != nil
+    }
+
+    /// True when `prefix` is already a playable word or can still grow into one in `minLength...maxLength`.
+    func canReachPlayableWord(_ prefix: [Character], minLength: Int, maxLength: Int) -> Bool {
+        let key = "\(String(prefix))|\(minLength)|\(maxLength)"
+        if let cached = reachCache[key] { return cached }
+        guard let start = node(after: prefix[...]) else {
+            reachCache[key] = false
+            return false
+        }
+        let reachable = reachesPlayable(from: start, soFar: prefix, minLength: minLength, maxLength: maxLength)
+        reachCache[key] = reachable
+        return reachable
+    }
+
+    /// Next letters that stay on a path to a playable word, used to bait Time Attack without fluff like `von`.
+    func playableNextLetters(after prefix: [Character], minLength: Int, maxLength: Int) -> [Character] {
+        let key = "\(String(prefix))|\(minLength)|\(maxLength)"
+        if let cached = nextLetterCache[key] { return cached }
+        guard let start = node(after: prefix[...]) else {
+            nextLetterCache[key] = []
+            return []
+        }
+        let letters = start.children.keys.filter { letter in
+            canReachPlayableWord(prefix + [letter], minLength: minLength, maxLength: maxLength)
+        }
+        let ordered = Array(letters)
+        nextLetterCache[key] = ordered
+        return ordered
+    }
+
+    private var reachCache: [String: Bool] = [:]
+    private var nextLetterCache: [String: [Character]] = [:]
+
+    private func reachesPlayable(from node: Node, soFar: [Character], minLength: Int, maxLength: Int) -> Bool {
+        if soFar.count > maxLength { return false }
+        if soFar.count >= minLength, node.isTerminal, isPlayableWord(soFar) {
+            return true
+        }
+        if soFar.count >= maxLength { return false }
+        for (letter, child) in node.children {
+            if reachesPlayable(from: child, soFar: soFar + [letter], minLength: minLength, maxLength: maxLength) {
+                return true
+            }
+        }
+        return false
     }
 
     func hasExtensions(_ letters: [Character]) -> Bool {
@@ -51,7 +139,7 @@ final class WordLexicon {
         return !node.children.isEmpty
     }
 
-    /// Two or three real dictionary completions of `prefix`, biased toward different next letters.
+    /// Up to three real dictionary completions of `prefix`, biased toward different next letters.
     /// Used only to weight the field — never as a hidden target the player must spell.
     func samplePlausibleWords(after prefix: [Character], count: Int, minLength: Int, maxLength: Int = 12) -> [[Character]] {
         let wanted = min(max(count, 0), 3)
@@ -89,21 +177,21 @@ final class WordLexicon {
         if word.count > maxLength { return nil }
         for _ in 0 ..< 16 {
             if node.isTerminal, word.count >= minLength, word.count <= maxLength, node.children.isEmpty {
-                return word
+                return isPlayableWord(word) ? word : nil
             }
             if node.isTerminal, word.count >= minLength, word.count <= maxLength, Double.random(in: 0 ..< 1) < 0.4 {
-                return word
+                if isPlayableWord(word) { return word }
             }
             if word.count >= maxLength {
-                return node.isTerminal && word.count >= minLength ? word : nil
+                return node.isTerminal && word.count >= minLength && isPlayableWord(word) ? word : nil
             }
             guard let next = weightedChild(of: node) else {
-                return node.isTerminal && word.count >= minLength && word.count <= maxLength ? word : nil
+                return node.isTerminal && word.count >= minLength && word.count <= maxLength && isPlayableWord(word) ? word : nil
             }
             word.append(next.0)
             node = next.1
         }
-        return node.isTerminal && word.count >= minLength && word.count <= maxLength ? word : nil
+        return node.isTerminal && word.count >= minLength && word.count <= maxLength && isPlayableWord(word) ? word : nil
     }
 
     private func weightedChild(of node: Node) -> (Character, Node)? {
@@ -177,4 +265,63 @@ final class WordLexicon {
         }
         return text.split(whereSeparator: \.isNewline).map(String.init)
     }
+
+    /// Everyday English three-letter words. Particles, names, and dictionary fluff stay out.
+    private static let commonThreeLetterWords: Set<String> = [
+        "ace", "act", "add", "ado", "aft", "age", "ago", "aha", "aid", "aim", "air",
+        "ale", "all", "and", "ant", "any", "ape", "apt", "arc", "are", "ark", "arm",
+        "art", "ash", "ask", "ate", "awe", "axe",
+        "bad", "bag", "ban", "bar", "bat", "bay", "bed", "bee", "beg", "bet", "bid",
+        "big", "bin", "bit", "boa", "bog", "boo", "bop", "bow", "box", "boy", "bra",
+        "bud", "bug", "bum", "bun", "bus", "but", "buy", "bye",
+        "cab", "cad", "cam", "can", "cap", "car", "cat", "caw", "cob", "cod", "cog",
+        "con", "coo", "cop", "cot", "cow", "coy", "cry", "cub", "cud", "cue", "cup",
+        "cut",
+        "dab", "dad", "dam", "day", "den", "dew", "did", "die", "dig", "dim", "din",
+        "dip", "doc", "doe", "dog", "don", "dot", "dry", "dub", "dud", "due", "dug",
+        "duh", "dye",
+        "ear", "eat", "ebb", "eel", "egg", "ego", "elf", "elk", "elm", "emu", "end",
+        "eon", "era", "eve", "ewe", "eye",
+        "fad", "fan", "far", "fat", "fax", "fed", "fee", "fen", "few", "fib", "fig",
+        "fin", "fir", "fit", "fix", "flu", "fly", "fob", "foe", "fog", "for", "fox",
+        "fro", "fry", "fun", "fur",
+        "gab", "gag", "gap", "gas", "gay", "gel", "gem", "get", "gig", "gin", "gnu",
+        "gob", "god", "got", "gum", "gun", "gut", "guy", "gym",
+        "had", "hag", "ham", "has", "hat", "hay", "hem", "hen", "her", "hex", "hey",
+        "hid", "him", "hip", "his", "hit", "hob", "hog", "hop", "hot", "how", "hub",
+        "hue", "hug", "huh", "hum", "hut",
+        "ice", "icy", "ill", "imp", "ink", "inn", "ion", "ire", "irk", "its", "ivy",
+        "jab", "jag", "jam", "jar", "jaw", "jay", "jet", "jig", "job", "jog", "jot",
+        "joy", "jug",
+        "keg", "ken", "key", "kid", "kin", "kit",
+        "lab", "lad", "lag", "lap", "law", "lax", "lay", "led", "leg", "let", "lid",
+        "lie", "lip", "lit", "lob", "log", "lot", "low", "lox",
+        "mad", "man", "map", "mar", "mat", "maw", "may", "men", "met", "mid", "mix",
+        "mob", "mod", "mom", "moo", "mop", "mow", "mud", "mug", "mum",
+        "nab", "nag", "nap", "net", "new", "nib", "nil", "nip", "nit", "nix", "nod",
+        "nor", "not", "now", "nun", "nut",
+        "oak", "oar", "oat", "odd", "ode", "off", "oft", "ohm", "oil", "old", "one",
+        "orb", "ore", "our", "out", "ova", "owe", "owl", "own",
+        "pad", "pal", "pan", "pap", "par", "pat", "paw", "pay", "pea", "peg", "pen",
+        "pep", "per", "pet", "pew", "pie", "pig", "pin", "pip", "pit", "ply", "pod",
+        "poi", "pop", "pot", "pow", "pox", "pro", "pry", "pub", "pug", "pun", "pup",
+        "pus", "put",
+        "rad", "rag", "ram", "ran", "rap", "rat", "raw", "ray", "red", "ref", "rep",
+        "rib", "rid", "rig", "rim", "rip", "rob", "rod", "roe", "rot", "row", "rub",
+        "rue", "rug", "rum", "run", "rut", "rye",
+        "sac", "sad", "sag", "sap", "sat", "saw", "sax", "say", "sea", "see", "set",
+        "sew", "she", "shy", "sin", "sip", "sir", "sis", "sit", "six", "ski", "sky",
+        "sly", "sob", "sod", "son", "sop", "sot", "sow", "soy", "spa", "spy", "sty",
+        "sub", "sue", "sum", "sun", "sup",
+        "tab", "tad", "tag", "tan", "tap", "tar", "tat", "tax", "tea", "ten", "the",
+        "thy", "tic", "tie", "tin", "tip", "toe", "ton", "too", "top", "tot", "tow",
+        "toy", "try", "tub", "tug", "tux", "two",
+        "ugh", "ump", "urn", "use",
+        "van", "vat", "vet", "vex", "via", "vie", "vim", "vow",
+        "wad", "wag", "wan", "war", "was", "wax", "way", "web", "wed", "wee", "wet",
+        "who", "why", "wig", "win", "wit", "woe", "wok", "won", "woo", "wow",
+        "yak", "yam", "yap", "yaw", "yay", "yea", "yen", "yes", "yet", "yew", "yip",
+        "you", "yuk", "yum",
+        "zap", "zen", "zig", "zip", "zit", "zoo",
+    ]
 }

@@ -13,6 +13,7 @@ struct StartScreen: View {
     @State private var showPaywall = false
     @State private var showRestoreAlert = false
     @State private var comingSoonTitle: String?
+    @State private var careerScore = 0
 
     var body: some View {
         ZStack {
@@ -20,6 +21,12 @@ struct StartScreen: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 20) {
+                Text("\(careerScore)")
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .monospacedDigit()
+                    .accessibilityLabel("Score \(careerScore)")
+
                 outlinedButton("Daily Word") { onPlay(.dailyWord) }
                     .accessibilityLabel("Daily Word")
 
@@ -67,7 +74,12 @@ struct StartScreen: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .task { await proStore.refresh() }
+        .task {
+            ScoreStore.ensureCareerSeeded()
+            careerScore = ScoreStore.careerScore
+            WordLexicon.prewarm()
+            await proStore.refresh()
+        }
         .proPaywall(isPresented: $showPaywall)
         .alert("Purchases", isPresented: $showRestoreAlert) {
             Button("OK", role: .cancel) {}

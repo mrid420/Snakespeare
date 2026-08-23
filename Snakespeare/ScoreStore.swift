@@ -16,7 +16,31 @@ enum ScoreStore {
     }
 
     private static let storageKey = "snakespeare.scores"
+    private static let careerKey = "snakespeare.careerScore"
+    private static let careerSeededKey = "snakespeare.careerScore.seeded"
     private static let maxEntries = 200
+
+    /// Running total across Daily Word and Time Attack.
+    static var careerScore: Int {
+        UserDefaults.standard.integer(forKey: careerKey)
+    }
+
+    /// One-time fill from saved run history so existing installs are not stuck at 0.
+    static func ensureCareerSeeded() {
+        guard !UserDefaults.standard.bool(forKey: careerSeededKey) else { return }
+        if careerScore == 0 {
+            let sum = load().reduce(0) { $0 + max($1.score, 0) }
+            if sum > 0 {
+                UserDefaults.standard.set(sum, forKey: careerKey)
+            }
+        }
+        UserDefaults.standard.set(true, forKey: careerSeededKey)
+    }
+
+    static func addCareerPoints(_ points: Int) {
+        guard points > 0 else { return }
+        UserDefaults.standard.set(careerScore + points, forKey: careerKey)
+    }
 
     static func save(word: String, score: Int, didWin: Bool) {
         var entries = load()
