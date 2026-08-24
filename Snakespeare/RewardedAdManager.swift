@@ -38,26 +38,29 @@ final class RewardedAdManager: NSObject {
         guard state != .loading else { return }
         state = .loading
 
-        RewardedAd.load(with: AdMobConfig.rewardedAdUnitID, request: Request()) { [weak self] ad, error in
+        RewardedAd.load(with: AdMobConfig.rewardedAdUnitID, request: Request()) { ad, error in
             Task { @MainActor in
-                guard let self else { return }
-                if let error {
-                    #if DEBUG
-                    print("Snakespeare: rewarded ad load failed: \(error.localizedDescription)")
-                    #endif
-                    self.rewardedAd = nil
-                    self.state = .failed
-                    return
-                }
-                guard let ad else {
-                    self.state = .failed
-                    return
-                }
-                ad.fullScreenContentDelegate = self
-                self.rewardedAd = ad
-                self.state = .ready
+                RewardedAdManager.shared.finishLoad(ad: ad, error: error)
             }
         }
+    }
+
+    private func finishLoad(ad: RewardedAd?, error: Error?) {
+        if let error {
+            #if DEBUG
+            print("Snakespeare: rewarded ad load failed: \(error.localizedDescription)")
+            #endif
+            rewardedAd = nil
+            state = .failed
+            return
+        }
+        guard let ad else {
+            state = .failed
+            return
+        }
+        ad.fullScreenContentDelegate = self
+        rewardedAd = ad
+        state = .ready
     }
 
     @discardableResult
@@ -80,8 +83,8 @@ final class RewardedAdManager: NSObject {
 extension RewardedAdManager: FullScreenContentDelegate {
     nonisolated func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
         Task { @MainActor in
-            clearLoadedAd()
-            loadIfNeeded()
+            RewardedAdManager.shared.clearLoadedAd()
+            RewardedAdManager.shared.loadIfNeeded()
         }
     }
 
@@ -93,8 +96,8 @@ extension RewardedAdManager: FullScreenContentDelegate {
             #if DEBUG
             print("Snakespeare: rewarded ad present failed: \(error.localizedDescription)")
             #endif
-            clearLoadedAd()
-            state = .failed
+            RewardedAdManager.shared.clearLoadedAd()
+            RewardedAdManager.shared.state = .failed
         }
     }
 }

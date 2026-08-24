@@ -20,9 +20,10 @@ final class WordLexicon {
     static let bundled = WordLexicon(words: WordLexicon.loadBundledWords())
 
     /// Load the dictionary while the start menu is up so Time Attack does not hitch on tap.
+    /// Do not walk playable-next-letters here: that path constructs NLTagger for many
+    /// words and has aborted launch on a background fault queue.
     static func prewarm() {
         _ = bundled
-        _ = bundled.playableNextLetters(after: [], minLength: 3, maxLength: 12)
     }
 
     private let root = Node()
@@ -71,12 +72,12 @@ final class WordLexicon {
     private static let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
 
     private var playableCache: [String: Bool] = [:]
+    private let nameTagger = NLTagger(tagSchemes: [.nameType])
 
     private func isProperName(_ word: String) -> Bool {
         let tagged = word.capitalized
-        let tagger = NLTagger(tagSchemes: [.nameType])
-        tagger.string = tagged
-        let (tag, _) = tagger.tag(at: tagged.startIndex, unit: .word, scheme: .nameType)
+        nameTagger.string = tagged
+        let (tag, _) = nameTagger.tag(at: tagged.startIndex, unit: .word, scheme: .nameType)
         switch tag {
         case .personalName, .placeName, .organizationName:
             return true
@@ -303,7 +304,7 @@ final class WordLexicon {
         "nor", "not", "now", "nun", "nut",
         "oak", "oar", "oat", "odd", "ode", "off", "oft", "ohm", "oil", "old", "one",
         "orb", "ore", "our", "out", "ova", "owe", "owl", "own",
-        "pad", "pal", "pan", "pap", "par", "pat", "paw", "pay", "pea", "peg", "pen",
+        "pad", "pal", "pan", "pap", "par", "pat", "paw", "pay", "pea", "pee", "peg", "pen",
         "pep", "per", "pet", "pew", "pie", "pig", "pin", "pip", "pit", "ply", "pod",
         "poi", "pop", "pot", "pow", "pox", "pro", "pry", "pub", "pug", "pun", "pup",
         "pus", "put",

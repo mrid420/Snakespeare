@@ -67,6 +67,11 @@ enum GameOverCopy {
         breakingSentences(draw(from: win, deck: &winDeck, last: &lastWin))
     }
 
+    /// Classic: the board is empty, nothing was spelled, but the run still sings.
+    static func clearWinLine() -> String {
+        breakingSentences("The field is thine! Not a letter left unclaimed.")
+    }
+
     /// Used when the player spent every text clue, then took every leftover letter from hint.
     static func copiedWinLine() -> String {
         breakingSentences("Congratulations! Thou hast successfully copied what I told thee, letter by letter.")

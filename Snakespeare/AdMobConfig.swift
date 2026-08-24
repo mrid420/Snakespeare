@@ -4,9 +4,12 @@
 //
 
 import Foundation
+import GoogleMobileAds
 
 enum AdMobConfig {
-    /// AdMob iOS app ID. Also set as `GADApplicationIdentifier` in the target Info settings.
+    /// AdMob iOS app ID. Must also live in `Info.plist` as `GADApplicationIdentifier`.
+    /// Xcode's `INFOPLIST_KEY_GADApplicationIdentifier` is ignored (not a generated key),
+    /// which previously launched the SDK with no app ID and aborted the process.
     /// Google's sample ID works for local builds; swap for your live `ca-app-pub-…~…` before release.
     static let applicationID = "ca-app-pub-3940256099942544~1458002511"
 
@@ -17,4 +20,22 @@ enum AdMobConfig {
     /// Replace with your live rewarded unit from AdMob before App Store release.
     static let rewardedAdUnitID = "ca-app-pub-3940256099942544/1712485313"
     #endif
+
+    static var bundleApplicationID: String? {
+        Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String
+    }
+
+    static func startIfConfigured() {
+        guard let bundleApplicationID, !bundleApplicationID.isEmpty else {
+            #if DEBUG
+            print("Snakespeare: skipping AdMob — GADApplicationIdentifier missing from Info.plist")
+            #endif
+            return
+        }
+        MobileAds.shared.start { _ in
+            Task { @MainActor in
+                RewardedAdManager.shared.preload()
+            }
+        }
+    }
 }

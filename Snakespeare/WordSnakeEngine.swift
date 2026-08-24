@@ -104,6 +104,8 @@ final class WordSnakeEngine {
         var life: CGFloat = .infinity
         /// Once this letter has been on camera, it must not vanish or change glyph.
         var seenByCamera: Bool = false
+        /// Classic: eaten letters stay in the array so physics indexes never go stale.
+        var isCollected: Bool = false
     }
 
     // MARK: Tuning
@@ -132,13 +134,24 @@ final class WordSnakeEngine {
     /// Centre-to-centre spacing for letters pulled onto the opening camera.
     private let dailyOpeningViewSpacing: CGFloat = 179
     private let timeAttackOpeningViewSpacing: CGFloat = 108
+    /// Finite board for Classic: a few screens of letters around spawn, not the whole world.
+    private let classicFloaterCount = 400
+    private let classicOpeningViewSpacing: CGFloat = 168
 
     private var fieldLetterCount: Int {
-        mode == .timeAttack ? timeAttackFloaterCount : dailyFloaterCount
+        switch mode {
+        case .timeAttack: return timeAttackFloaterCount
+        case .dailyWord: return dailyFloaterCount
+        case .classic: return classicFloaterCount
+        }
     }
 
     private var openingLetterSpacing: CGFloat {
-        mode == .timeAttack ? timeAttackOpeningViewSpacing : dailyOpeningViewSpacing
+        switch mode {
+        case .timeAttack: return timeAttackOpeningViewSpacing
+        case .dailyWord: return dailyOpeningViewSpacing
+        case .classic: return classicOpeningViewSpacing
+        }
     }
     /// Only this deep from the screen rim is filled at spawn; the middle stays open.
     private let openingEdgeBand: CGFloat = 96
@@ -148,7 +161,7 @@ final class WordSnakeEngine {
     /// Nearby field mix: intended next letter, bait that continues a different word, and noise.
     private let baselineMixCorrectShare = 0.10
     /// Time Attack: most nearby letters are real next letters of the live prefix.
-    private let timeAttackMixCorrectShare = 0.55
+    private let timeAttackMixCorrectShare = 0.80
     private let baselineMixDecoyShare = 0.45
     /// Soft cap so a Time Attack snake cannot grow without scoring.
     private let timeAttackMaxLength = 12
@@ -226,6 +239,8 @@ final class WordSnakeEngine {
     var displayedLetters: [Character] {
         mode == .timeAttack ? chainLetters : word
     }
+    /// Collectible letters still on the Classic board. 0 in other modes.
+    private(set) var classicLettersRemaining = 0
     /// The chain, head first. Always in reading order, since a letter only joins where it belongs.
     private var body: [BodyLetter] = []
     /// Letters that have been eaten but are still travelling down the body to their place.
@@ -312,6 +327,8 @@ final class WordSnakeEngine {
     private var timeAttackCommittedCount = 0
     /// Word currently glowing; visual only — letters are already locked.
     private var pendingTimeAttackWordLength: Int?
+    /// Classic clear burst, using the same glow as a Time Attack word.
+    private var pendingClassicClearGlow = false
 
     init(mode: GameMode = .dailyWord, word: [Character]? = nil, seedLength: Int = 1, fontSize: CGFloat = 48) {
         font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
@@ -326,6 +343,9 @@ final class WordSnakeEngine {
             self.seedLength = 1
             timeAttackDuration = mode.runDuration ?? 60
             timeRemainingSeconds = Int(timeAttackDuration)
+        case .classic:
+            self.word = []
+            self.seedLength = 1
         }
         resetProgress()
     }
@@ -345,6 +365,8 @@ final class WordSnakeEngine {
         lastMixPrefixes = []
         timeAttackElapsed = 0
         pendingTimeAttackWordLength = nil
+        pendingClassicClearGlow = false
+        classicLettersRemaining = 0
         timeAttackCommittedCount = 0
         if mode == .timeAttack {
             timeAttackDuration = mode.runDuration ?? 60
@@ -353,6 +375,11 @@ final class WordSnakeEngine {
             revealedSlots = []
             word = []
             plantTimeAttackHead(timeAttackSeedLetter())
+        } else if mode == .classic {
+            hasWon = false
+            revealedSlots = []
+            word = []
+            plantTimeAttackHead(floaterAlphabet.randomElement() ?? "a")
         } else {
             hasWon = seedLength >= word.count
             revealedSlots = Set(0 ..< seedLength)
@@ -531,6 +558,11 @@ final class WordSnakeEngine {
             return
         }
 
+        if mode == .classic {
+            swallowClassic(character)
+            return
+        }
+
         let slot = claimableSlot(for: character)
         // A letter that cannot sit in the word, eaten when the chain is already at full length,
         // used to ride down the body before the snap. Collapse as soon as the head meets it.
@@ -564,6 +596,12 @@ final class WordSnakeEngine {
                 : GameOverCopy.winLine()
             WordBank.shared.recordWin(for: word)
         }
+    }
+
+    private func swallowClassic(_ character: Character) {
+        let slot = body.count + swallowing.count
+        swallowing.append(Swallowed(character: character, slot: slot, travel: 0, passed: 0))
+        refreshCanPurge()
     }
 
     private func swallowTimeAttack(_ character: Character) {
@@ -641,14 +679,14 @@ final class WordSnakeEngine {
 
     /// Letters queue by the slot they claim; anything the word can't place sorts behind the lot.
     private func sortKey(_ letter: BodyLetter) -> Int {
-        letter.slot ?? (mode == .timeAttack ? timeAttackCommittedCount + timeAttackMaxLength : word.count)
+        letter.slot ?? (mode == .timeAttack || mode == .classic ? timeAttackCommittedCount + timeAttackMaxLength : word.count)
     }
 
     /// Where a travelling letter belongs in the chain as it stands: behind everything that outranks
     /// it, ahead of everything it outranks. Equal rank means the newcomer stops in front, so the
     /// latest mistake rides ahead of the ones already stuck at the tail.
     private func restingPlace(of letter: Swallowed) -> Int {
-        if mode == .timeAttack {
+        if mode == .timeAttack || mode == .classic {
             return max(body.count, 1)
         }
         let key = letter.slot ?? word.count
@@ -658,7 +696,7 @@ final class WordSnakeEngine {
     }
 
     private func matchOf(_ index: Int) -> LetterMatch {
-        if mode == .timeAttack { return .placed }
+        if mode == .timeAttack || mode == .classic { return .placed }
         guard let slot = body[index].slot else { return .foreign }
         let placesAhead = body.indices.count { sortKey(body[$0]) < slot }
         return slot == placesAhead ? .placed : .adrift
@@ -684,7 +722,7 @@ final class WordSnakeEngine {
     }
 
     private func advanceWordGlow(step: CGFloat) {
-        guard pendingTimeAttackWordLength != nil else { return }
+        guard pendingTimeAttackWordLength != nil || pendingClassicClearGlow else { return }
         var stillGlowing = false
         for index in body.indices where body[index].wordGlow > 0 && body[index].wordGlow < 1 {
             body[index].wordGlow = min(1, body[index].wordGlow + step / wordGlowDuration)
@@ -692,12 +730,21 @@ final class WordSnakeEngine {
                 stillGlowing = true
             }
         }
-        if !stillGlowing, pendingTimeAttackWordLength != nil {
-            pendingTimeAttackWordLength = nil
-            for index in body.indices where body[index].wordGlow >= 1 {
-                body[index].wordGlow = 0
+        if !stillGlowing {
+            if pendingClassicClearGlow {
+                pendingClassicClearGlow = false
+                for index in body.indices where body[index].wordGlow >= 1 {
+                    body[index].wordGlow = 0
+                }
+                return
             }
-            scanTimeAttackWords()
+            if pendingTimeAttackWordLength != nil {
+                pendingTimeAttackWordLength = nil
+                for index in body.indices where body[index].wordGlow >= 1 {
+                    body[index].wordGlow = 0
+                }
+                scanTimeAttackWords()
+            }
         }
     }
 
@@ -727,9 +774,11 @@ final class WordSnakeEngine {
             }
 
             while swallowing[index].passed < place {
-                let previous = swallowing[index].passed - 1
+                let passed = swallowing[index].passed
+                guard passed >= 1, passed < body.count else { break }
+                let previous = passed - 1
                 guard body[previous].bulge >= handoff else { break }
-                body[swallowing[index].passed].bulge = 0
+                body[passed].bulge = 0
                 swallowing[index].passed += 1
             }
 
@@ -758,6 +807,7 @@ final class WordSnakeEngine {
     /// letter ahead, so it grows out into a gap of its own making rather than appearing in one — and
     /// at full strength, so its standing reads as it fades in.
     private func settle(_ letter: Swallowed, at place: Int) {
+        guard place >= 1, place <= body.count, body.indices.contains(place - 1) else { return }
         body.insert(
             BodyLetter(
                 character: letter.character,
@@ -782,7 +832,7 @@ final class WordSnakeEngine {
             purgeWaveIndex = wave + 1
         }
 
-        if letter.slot != nil, mode != .timeAttack {
+        if letter.slot != nil, mode == .dailyWord {
             shoveOutJunk()
         }
     }
@@ -861,7 +911,7 @@ final class WordSnakeEngine {
     /// (left to right), swallowing it into the chain the same way a field letter would.
     @discardableResult
     func revealNextLetterFromHint() -> Character? {
-        guard mode != .timeAttack else { return nil }
+        guard mode == .dailyWord else { return nil }
         guard !isDead, !hasWon else { return nil }
         guard let slot = word.indices.first(where: { !revealedSlots.contains($0) }) else { return nil }
         if remainingWhenLetterHintsStarted == nil {
@@ -938,6 +988,9 @@ final class WordSnakeEngine {
     private func ejectFromTail(_ letter: BodyLetter, at index: Int) {
         guard let exit = index < glyphs.count ? glyphs[index] : glyphs.last else { return }
         let size = font.pointSize
+        // Time Attack: a purged letter is a field letter again immediately, so the mouth
+        // can swallow it on contact. Daily Word and Classic keep it as debris for a beat.
+        let timeAttack = mode == .timeAttack
         var castOff = Floater(
             character: letter.character,
             position: exit.position,
@@ -946,8 +999,8 @@ final class WordSnakeEngine {
             spin: CGFloat.random(in: -floaterDriftSpin...floaterDriftSpin),
             fontSize: size,
             radius: radius(for: size),
-            isDebris: true,
-            swallowGrace: purgeSwallowGrace,
+            isDebris: !timeAttack,
+            swallowGrace: timeAttack ? 0 : purgeSwallowGrace,
             opacity: purgeLetterOpacity
         )
         bounceOffRim(&castOff)
@@ -1008,7 +1061,7 @@ final class WordSnakeEngine {
         if let mode {
             self.mode = mode
         }
-        if self.mode == .timeAttack {
+        if self.mode == .timeAttack || self.mode == .classic {
             self.word = []
         } else if let word {
             self.word = word
@@ -1024,14 +1077,19 @@ final class WordSnakeEngine {
         layoutGlyphs()
         // Relayout the field each run. Time Attack plants the opening view only so the tap
         // is instant; the rest of the world fills in over the following frames.
-        if mode == .timeAttack {
+        switch self.mode {
+        case .timeAttack:
             spawnTimeAttackOpeningField()
-        } else {
+        case .classic:
+            spawnClassicField()
+        case .dailyWord:
             spawnFloaters()
             populateOpeningView()
         }
         // First view of this run: stamp the mix on (and just around) the camera before anything draws.
-        refreshNearbyFloaterLetters(includingOnScreen: true)
+        if self.mode != .classic {
+            refreshNearbyFloaterLetters(includingOnScreen: true)
+        }
     }
 
     /// Typical world spacing of the 2,400-letter field.
@@ -1269,7 +1327,10 @@ final class WordSnakeEngine {
         // A letter already being shoved out doesn't count against the chain. So the chain reaches the
         // length of the word only while everything it holds is staying, and if it isn't spelling the
         // word by then, it is carrying a letter that never belonged, and it snaps.
-        if mode != .timeAttack, !hasWon, stayingCount >= word.count {
+        if mode == .dailyWord, !hasWon, stayingCount >= word.count {
+            die()
+        }
+        if mode == .classic, !hasWon, !isDead, headHitsBody() {
             die()
         }
     }
@@ -1340,7 +1401,9 @@ final class WordSnakeEngine {
             epitaph = GameOverCopy.line(
                 collectedBeyondSeed: max(0, snakeLetters - seedLength),
                 snakeLetters: snakeLetters,
-                remaining: word.count - revealedSlots.count
+                remaining: mode == .classic
+                    ? floaters.filter { !$0.isDebris && !$0.isCollected }.count
+                    : word.count - revealedSlots.count
             )
         }
         isDead = true
@@ -1494,6 +1557,66 @@ final class WordSnakeEngine {
         floaters = sites.map { makeFloater(at: $0) }
     }
 
+    /// A finite scatter around spawn. Eaten letters are gone for good.
+    private func spawnClassicField() {
+        let spacing = openingLetterSpacing
+        let packedArea = CGFloat(classicFloaterCount) * spacing * spacing * sqrt(3) / 2
+        let radius = max(
+            sqrt(packedArea / .pi),
+            hypot(viewportSize.width, viewportSize.height)
+        )
+        let bounds = CGRect(
+            x: worldCenter.x - radius,
+            y: worldCenter.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        )
+        let sites = hexSites(
+            in: bounds,
+            spacing: spacing,
+            jitter: spacing * 0.10
+        ).filter { site in
+            hypot(site.x - worldCenter.x, site.y - worldCenter.y) <= radius - 80
+                && !isInOpeningKeepout(site)
+        }
+        floaters = sites.map { makeFloater(at: $0) }
+        refreshClassicLettersRemaining()
+    }
+
+    private func refreshClassicLettersRemaining() {
+        classicLettersRemaining = floaters.filter { !$0.isDebris && !$0.isCollected }.count
+    }
+
+    private func winClassic() {
+        guard !hasWon, !isDead else { return }
+        hasWon = true
+        desiredHeading = nil
+        canBoost = false
+        canBrake = false
+        boostUntil = 0
+        brakeUntil = 0
+        epitaph = GameOverCopy.clearWinLine()
+        pendingClassicClearGlow = true
+        for index in body.indices where body[index].departure == nil && !body[index].isPurging {
+            body[index].wordGlow = 0.001
+        }
+    }
+
+    /// Head against later body letters. Nearby neck glyphs always overlap, so they are skipped.
+    private func headHitsBody() -> Bool {
+        guard glyphs.count > 4, let mouth = glyphs.first else { return false }
+        let mouthRadius = radius(for: font.pointSize)
+        for glyph in glyphs.dropFirst(4) {
+            let dx = mouth.position.x - glyph.position.x
+            let dy = mouth.position.y - glyph.position.y
+            let limit = mouthRadius * 1.55
+            if dx * dx + dy * dy < limit * limit {
+                return true
+            }
+        }
+        return false
+    }
+
     private func fillTimeAttackFieldIfNeeded() {
         guard mode == .timeAttack, floaters.count < timeAttackFloaterCount else { return }
         let visible = CGRect(origin: cameraOrigin, size: viewportSize)
@@ -1554,13 +1677,7 @@ final class WordSnakeEngine {
     }
 
     private func updateFloaters(step: CGFloat) {
-        let window = CGRect(origin: cameraOrigin, size: viewportSize)
-            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
-
-        activeFloaters.removeAll(keepingCapacity: true)
-        for index in floaters.indices where window.contains(floaters[index].position) {
-            activeFloaters.append(index)
-        }
+        refreshActiveFloaters()
 
         let decay = exp(-floaterDrag * step)
         for index in activeFloaters {
@@ -1600,6 +1717,20 @@ final class WordSnakeEngine {
         refreshNearbyFloaterLetters()
     }
 
+    /// Indices of floaters near the camera. Must be rebuilt after Classic removes eaten letters,
+    /// or later physics would walk stale (and eventually out-of-range) indexes.
+    private func refreshActiveFloaters() {
+        let window = CGRect(origin: cameraOrigin, size: viewportSize)
+            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
+        activeFloaters.removeAll(keepingCapacity: true)
+        for index in floaters.indices {
+            let floater = floaters[index]
+            guard !floater.isDebris, !floater.isCollected else { continue }
+            guard window.contains(floater.position) else { continue }
+            activeFloaters.append(index)
+        }
+    }
+
     /// Eating a letter never takes it out of circulation: it drifts back in somewhere off-camera,
     /// so the world always holds the same letters and every word stays spellable.
     private func recycle(_ index: Int) {
@@ -1631,6 +1762,7 @@ final class WordSnakeEngine {
         floaters[index].swallowGrace = 0
         floaters[index].opacity = 1
         floaters[index].isDebris = false
+        floaters[index].isCollected = false
         floaters[index].life = floaterLife
         floaters[index].seenByCamera = false
     }
@@ -1655,6 +1787,7 @@ final class WordSnakeEngine {
             .insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
         let ttl = floaterLife
         for index in activeFloaters {
+            guard floaters.indices.contains(index) else { continue }
             guard !floaters[index].isDebris else { continue }
             if visible.contains(floaters[index].position) || floaters[index].seenByCamera { continue }
             if floaters[index].life.isInfinite {
@@ -1771,7 +1904,7 @@ final class WordSnakeEngine {
     /// Restamps letters in the ring around the camera. Anything already on (or peeking into) the
     /// screen is left alone, so the player never sees a glyph change in place.
     private func refreshNearbyFloaterLetters(includingOnScreen: Bool = false) {
-        guard viewportSize != .zero else { return }
+        guard viewportSize != .zero, mode != .classic else { return }
 
         if mode == .timeAttack, timeAttackMixPrefixes != lastMixPrefixes {
             retargetTimeAttackBranches()
@@ -1838,7 +1971,7 @@ final class WordSnakeEngine {
         }
         candidates.shuffle()
 
-        let minimumCopies = 2
+        let minimumCopies = 4
         var slot = 0
         for letter in needed {
             while copies[letter, default: 0] < minimumCopies, slot < candidates.count {
@@ -1879,7 +2012,7 @@ final class WordSnakeEngine {
     }
 
     /// Daily Word: 10% the next letter, 45% a letter that continues a different word, 45% noise.
-    /// Time Attack: over half the nearby field is every playable next letter of the live prefix.
+    /// Time Attack: most of the nearby field is every playable next letter of the live prefix.
     private func mixCharacter(intended: [Character], decoys: [Character]) -> Character {
         let roll = Double.random(in: 0 ..< 1)
         if !intended.isEmpty, roll < mixCorrectShare {
@@ -1899,9 +2032,15 @@ final class WordSnakeEngine {
     private func swallowFloaters() {
         guard !isDead, !hasWon, !isTimeUp, let mouth = glyphs.first else { return }
         let mouthRadius = radius(for: font.pointSize) + floaterGap + mouthReach
-        let capacity = mode == .timeAttack
-            ? timeAttackCommittedCount + timeAttackMaxLength
-            : word.count
+        let capacity: Int
+        switch mode {
+        case .timeAttack:
+            capacity = timeAttackCommittedCount + timeAttackMaxLength
+        case .classic:
+            capacity = 10_000
+        case .dailyWord:
+            capacity = word.count
+        }
 
         var eaten: [(index: Int, squaredDistance: CGFloat)] = []
         for index in activeFloaters {
@@ -1919,6 +2058,23 @@ final class WordSnakeEngine {
 
         // Nearest first, so a letter cluster is scored in the order the head actually met it.
         eaten.sort { $0.squaredDistance < $1.squaredDistance }
+        if mode == .classic {
+            for morsel in eaten {
+                guard !hasWon, !isDead, !isTimeUp else { break }
+                guard floaters.indices.contains(morsel.index) else { continue }
+                guard !floaters[morsel.index].isCollected else { continue }
+                swallow(floaters[morsel.index].character)
+                guard !isDead else { break }
+                floaters[morsel.index].isCollected = true
+                floaters[morsel.index].opacity = 0
+            }
+            refreshActiveFloaters()
+            refreshClassicLettersRemaining()
+            if !isDead, !hasWon, classicLettersRemaining == 0 {
+                winClassic()
+            }
+            return
+        }
         for morsel in eaten {
             // Letters still travelling down the body count against the limit; they are already eaten.
             guard !hasWon, !isDead, !isTimeUp, body.count + swallowing.count < capacity else { break }
@@ -1935,8 +2091,9 @@ final class WordSnakeEngine {
         let bodyRadius = radius(for: font.pointSize)
 
         for index in activeFloaters {
+            guard floaters.indices.contains(index) else { continue }
             var floater = floaters[index]
-            if floater.swallowGrace > 0 { continue }
+            if floater.swallowGrace > 0 || floater.isCollected { continue }
             // Skip the head — it collects instead of repelling.
             for glyph in glyphs.dropFirst() {
                 let dx = floater.position.x - glyph.position.x
@@ -1994,6 +2151,7 @@ final class WordSnakeEngine {
             let a = activeFloaters[i]
             for j in (i + 1) ..< activeFloaters.count {
                 let b = activeFloaters[j]
+                guard floaters.indices.contains(a), floaters.indices.contains(b) else { continue }
                 var first = floaters[a]
                 var second = floaters[b]
 
@@ -2107,7 +2265,8 @@ final class WordSnakeEngine {
     }
 
     private func trimTrail() {
-        let keep = bodyLength + 40
+        let swallowSlack = CGFloat(swallowing.count) * (font.pointSize + tracking)
+        let keep = bodyLength + swallowSlack + 120
         var length: CGFloat = 0
         var cut = 0
         var index = trail.count - 1

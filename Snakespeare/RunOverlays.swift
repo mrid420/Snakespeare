@@ -81,12 +81,13 @@ struct PauseMenuOverlay: View {
 struct GameOverOverlay: View {
     var epitaph: String?
     var didWin: Bool
+    var winTitle: String = "Solved"
     var onPlayAgain: () -> Void
     var onHome: () -> Void
     var onSettings: () -> Void
 
     private var title: String {
-        didWin ? "Solved" : "Game Over"
+        didWin ? winTitle : "Game Over"
     }
 
     var body: some View {

@@ -68,11 +68,11 @@ struct WordSnakeView: View {
     var body: some View {
         ZStack {
             TimelineView(.animation(paused: isPaused)) { timeline in
-                Canvas { context, size in
-                    engine.configure(size: size)
-                    if !isPaused {
-                        engine.advance(to: timeline.date.timeIntervalSinceReferenceDate)
-                    }
+                GeometryReader { geo in
+                    Canvas { context, size in
+                        if !isPaused {
+                            engine.advance(to: timeline.date.timeIntervalSinceReferenceDate)
+                        }
 
                     var world = context
                     world.translateBy(x: -engine.cameraOrigin.x, y: -engine.cameraOrigin.y)
@@ -88,6 +88,11 @@ struct WordSnakeView: View {
                     drawWorldBounds(in: world, arena: arena)
                     drawFloaters(in: world, camera: engine.cameraOrigin, viewport: size)
                     draw(engine.glyphs, in: world)
+                    }
+                    .onAppear { engine.configure(size: geo.size) }
+                    .onChange(of: geo.size) { _, size in
+                        engine.configure(size: size)
+                    }
                 }
             }
 
@@ -112,6 +117,14 @@ struct WordSnakeView: View {
                         .frame(height: cornerHitSize)
                         .allowsHitTesting(false)
                         .accessibilityLabel("Time remaining \(timeAttackClock)")
+                } else if engine.mode == .classic {
+                    Text("\(engine.classicLettersRemaining)")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .monospacedDigit()
+                        .frame(height: cornerHitSize)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("\(engine.classicLettersRemaining) letters remaining")
                 } else {
                     progressBoard
                         .frame(height: cornerHitSize)
@@ -150,7 +163,7 @@ struct WordSnakeView: View {
                     if engine.mode == .timeAttack {
                         timeAttackProgress
                             .allowsHitTesting(false)
-                    } else {
+                    } else if engine.mode != .classic {
                         scoreLabel
                             .allowsHitTesting(false)
                     }
@@ -178,6 +191,7 @@ struct WordSnakeView: View {
                 GameOverOverlay(
                     epitaph: engine.epitaph,
                     didWin: engine.hasWon,
+                    winTitle: engine.mode == .classic ? "Cleared" : "Solved",
                     onPlayAgain: { requestNextRun() },
                     onHome: { goHome() },
                     onSettings: { showSettings = true }
@@ -380,13 +394,14 @@ struct WordSnakeView: View {
 
     private var purgeButtonEnabled: Bool {
         guard isPlaying, !isPaused, engine.canPurge else { return false }
+        if engine.mode == .classic { return false }
         if engine.mode == .timeAttack { return true }
         if purgesUsedThisRun < purgeCap { return true }
         return !proStore.isPro && !extraPurgesUnlocked && purgesUsedThisRun < TierRules.purgesPerGame
     }
 
     private var hintButtonEnabled: Bool {
-        guard engine.mode != .timeAttack else { return false }
+        guard engine.mode == .dailyWord else { return false }
         guard isPlaying, !isPaused, visibleHint == nil else { return false }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
@@ -478,6 +493,9 @@ struct WordSnakeView: View {
         if engine.mode == .timeAttack {
             engine.reset(to: nil, mode: .timeAttack)
             scoreTracker.reset(wordLength: 0)
+        } else if engine.mode == .classic {
+            engine.reset(to: nil, mode: .classic)
+            scoreTracker.reset(wordLength: 0)
         } else {
             engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
             scoreTracker.reset(wordLength: engine.word.count)
@@ -488,7 +506,7 @@ struct WordSnakeView: View {
 
     private func wireScoreTracking() {
         engine.onLetterSwallowed = { isCorrect in
-            guard engine.mode != .timeAttack else { return }
+            guard engine.mode == .dailyWord else { return }
             scoreTracker.recordLetter(isCorrect: isCorrect)
         }
         engine.onWordScored = { _ in }
@@ -497,6 +515,9 @@ struct WordSnakeView: View {
     private func finishRunIfNeeded(didWin: Bool) {
         guard !runScoreSaved else { return }
         runScoreSaved = true
+        if engine.mode == .classic {
+            return
+        }
         let finalScore: Int
         if engine.mode == .timeAttack {
             finalScore = didWin ? engine.mode.winPoints : 0
@@ -699,6 +720,7 @@ struct WordSnakeView: View {
         let fontName = engine.font.fontName
 
         for floater in engine.floaters {
+            guard !floater.isCollected else { continue }
             guard visible.contains(floater.position) else { continue }
             let sizeKey = Int(floater.fontSize.rounded())
             let cacheKey = sizeKey &* 64 &+ Int(floater.character.asciiValue ?? 0)

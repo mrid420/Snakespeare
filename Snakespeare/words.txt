@@ -11668,6 +11668,7 @@ oakland
 oakley
 oaks
 oakwood
+oar
 oasis
 oath
 obedience
@@ -14492,6 +14493,7 @@ roadside
 roadway
 roaming
 roanoke
+roar
 roast
 roasted
 rob

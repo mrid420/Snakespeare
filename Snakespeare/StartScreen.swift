@@ -33,6 +33,9 @@ struct StartScreen: View {
                 outlinedButton("Time Attack") { onPlay(.timeAttack) }
                     .accessibilityLabel("Time Attack")
 
+                outlinedButton("Classic") { onPlay(.classic) }
+                    .accessibilityLabel("Classic")
+
                 if proStore.isPro {
                     Text("Pro")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
