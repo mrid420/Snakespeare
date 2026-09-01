@@ -32,11 +32,105 @@ struct WordSnakeView: View {
     @Environment(DailyProgress.self) private var daily
 
     var onHome: () -> Void
+    let isTutorial: Bool
 
-    init(mode: GameMode = .dailyWord, startingWord: [Character], onHome: @escaping () -> Void = {}) {
-        _engine = State(initialValue: WordSnakeEngine(mode: mode, word: mode == .dailyWord ? startingWord : nil))
+    @State private var tutorialPhase: TutorialPhase
+    @State private var tutorialCalloutButtons: [TutorialHUDButton] = []
+    @State private var hintIsCoach = false
+    @State private var tutorialViewport: CGSize = .zero
+    @State private var tutorialOnscreenFloaterOrder: [Int] = []
+    @State private var tutorialRevealedFloaterCount = 0
+    @State private var tutorialRevealAllFloaters = false
+    @State private var tutorialGridVisible = false
+    @State private var tutorialHeadGlow: CGFloat = 0
+    @State private var tutorialHeadOpacity: CGFloat = 1
+    @State private var purgeStrobePulse: CGFloat = 1
+    @State private var isPurgeStrobing = false
+    @State private var purgeStrobeTask: Task<Void, Never>?
+    @State private var tutorialEatCoachTask: Task<Void, Never>?
+
+    private enum TutorialPhase: Equatable {
+        case welcome
+        case riddle
+        case hud
+        case callouts
+        case brakeHint
+        case field
+        case head
+        case arrows
+        case playing
+    }
+
+    private static let tutorialGuideCoach = "Use thy finger to guide thy snake"
+    private static let tutorialEatCoach = "Eat the correct letters"
+    private static let tutorialPurgeCoach = "Eat a correct to purge the incorrect"
+
+    init(
+        mode: GameMode = .dailyWord,
+        startingWord: [Character],
+        isTutorial: Bool = false,
+        onHome: @escaping () -> Void = {}
+    ) {
+        _engine = State(initialValue: WordSnakeEngine(mode: mode, word: mode == .dailyWord ? startingWord : nil, isTutorial: isTutorial))
         _scoreTracker = State(initialValue: RunScoreTracker(wordLength: mode == .dailyWord ? startingWord.count : 0))
+        self.isTutorial = isTutorial
+        _tutorialPhase = State(initialValue: isTutorial ? .welcome : .playing)
+        _tutorialRevealAllFloaters = State(initialValue: !isTutorial)
+        _tutorialGridVisible = State(initialValue: !isTutorial)
+        _tutorialHeadOpacity = State(initialValue: isTutorial ? 0 : 1)
         self.onHome = onHome
+    }
+
+    private var tutorialIntroActive: Bool {
+        isTutorial && tutorialPhase != .playing
+    }
+
+    private var tutorialHoldsWorld: Bool {
+        isTutorial && tutorialPhase != .playing
+    }
+
+    private var tutorialShowsHUD: Bool {
+        guard isTutorial else { return true }
+        switch tutorialPhase {
+        case .welcome, .riddle: return false
+        default: return true
+        }
+    }
+
+    private var tutorialShowsSlots: Bool {
+        guard isTutorial else { return true }
+        switch tutorialPhase {
+        case .field, .head, .arrows, .playing: return true
+        default: return false
+        }
+    }
+
+    private var tutorialShowsPlayfield: Bool {
+        guard isTutorial else { return true }
+        switch tutorialPhase {
+        case .field, .head, .arrows, .playing: return true
+        default: return false
+        }
+    }
+
+    private var tutorialShowsGrid: Bool {
+        !isTutorial || tutorialGridVisible
+    }
+
+    private var tutorialShowsSnake: Bool {
+        guard isTutorial else { return true }
+        switch tutorialPhase {
+        case .head, .arrows, .playing: return true
+        default: return false
+        }
+    }
+
+    private var tutorialSteeringLocked: Bool {
+        isPaused || (isTutorial && tutorialPhase != .arrows && tutorialPhase != .playing)
+    }
+
+    private var tutorialHUDLit: Bool {
+        isTutorial && tutorialShowsHUD
     }
 
     /// Score label is 20% smaller than the previous HUD size (0.8 × 0.8 of the body font).
@@ -70,7 +164,7 @@ struct WordSnakeView: View {
             TimelineView(.animation(paused: isPaused)) { timeline in
                 GeometryReader { geo in
                     Canvas { context, size in
-                        if !isPaused {
+                        if !isPaused, !tutorialHoldsWorld {
                             engine.advance(to: timeline.date.timeIntervalSinceReferenceDate)
                         }
 
@@ -82,15 +176,25 @@ struct WordSnakeView: View {
                         width: engine.worldRadius * 2,
                         height: engine.worldRadius * 2
                     )
-                    var dots = world
-                    dots.clip(to: Path(ellipseIn: arena))
-                    drawGrid(in: dots, camera: engine.cameraOrigin, viewport: size)
-                    drawWorldBounds(in: world, arena: arena)
-                    drawFloaters(in: world, camera: engine.cameraOrigin, viewport: size)
-                    draw(engine.glyphs, in: world)
+                    if tutorialShowsPlayfield {
+                        if tutorialShowsGrid {
+                            var dots = world
+                            dots.clip(to: Path(ellipseIn: arena))
+                            drawGrid(in: dots, camera: engine.cameraOrigin, viewport: size)
+                        }
+                        drawWorldBounds(in: world, arena: arena)
+                        drawFloaters(in: world, camera: engine.cameraOrigin, viewport: size)
                     }
-                    .onAppear { engine.configure(size: geo.size) }
+                    if tutorialShowsSnake {
+                        draw(engine.glyphs, in: world, camera: engine.cameraOrigin, viewport: size)
+                    }
+                    }
+                    .onAppear {
+                        tutorialViewport = geo.size
+                        engine.configure(size: geo.size)
+                    }
                     .onChange(of: geo.size) { _, size in
+                        tutorialViewport = size
                         engine.configure(size: size)
                     }
                 }
@@ -99,11 +203,16 @@ struct WordSnakeView: View {
             // UIKit joystick on top — reliable light-touch steering on real devices.
             TouchControlOverlay(
                 isGameOver: engine.isDead || engine.hasWon || engine.isTimeUp,
-                isPaused: isPaused,
+                isPaused: tutorialSteeringLocked,
                 onSteer: { engine.desiredHeading = $0 },
                 onBrake: { requestBrake() },
                 onPlayTouch: {
-                    if visibleHint != nil { endHint() }
+                    if visibleHint != nil, !hintIsCoach { endHint() }
+                },
+                onDragBegan: {
+                    if tutorialPhase == .arrows {
+                        beginTutorialPlay()
+                    }
                 }
             )
             .allowsHitTesting(true)
@@ -125,10 +234,11 @@ struct WordSnakeView: View {
                         .frame(height: cornerHitSize)
                         .allowsHitTesting(false)
                         .accessibilityLabel("\(engine.classicLettersRemaining) letters remaining")
-                } else {
+                } else if tutorialShowsSlots {
                     progressBoard
                         .frame(height: cornerHitSize)
                         .allowsHitTesting(false)
+                        .opacity(tutorialShowsSlots ? 1 : 0)
                 }
                 if let visibleHint {
                     Text(visibleHint)
@@ -144,18 +254,20 @@ struct WordSnakeView: View {
                         .padding(.horizontal, 20)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .move(edge: .top)))
+                        .zIndex(8)
                 }
                 Spacer()
                     .allowsHitTesting(false)
             }
             .padding(.top, cornerTop)
-            .animation(.easeOut(duration: 0.2), value: visibleHint)
+            .animation(.easeOut(duration: 0.9), value: visibleHint)
+            .animation(.easeOut(duration: 0.45), value: tutorialShowsSlots)
 
             VStack {
                 HStack(spacing: 0) {
-                    hintButton
-                    Spacer(minLength: 0)
                     pauseButton
+                    Spacer(minLength: 0)
+                    hintButton
                 }
                 Spacer()
                     .allowsHitTesting(false)
@@ -163,7 +275,7 @@ struct WordSnakeView: View {
                     if engine.mode == .timeAttack {
                         timeAttackProgress
                             .allowsHitTesting(false)
-                    } else if engine.mode != .classic {
+                    } else if engine.mode != .classic, !isTutorial {
                         scoreLabel
                             .allowsHitTesting(false)
                     }
@@ -177,12 +289,42 @@ struct WordSnakeView: View {
             .padding(.horizontal, cornerInset)
             .padding(.top, cornerTop)
             .padding(.bottom, cornerBottom)
+            .opacity(tutorialShowsHUD ? 1 : 0)
+            .scaleEffect(tutorialShowsHUD ? 1 : 0.86)
+            .animation(.easeOut(duration: 0.5), value: tutorialShowsHUD)
+            .allowsHitTesting(tutorialShowsHUD)
+
+            if isTutorial, tutorialPhase == .welcome || tutorialPhase == .riddle {
+                TutorialTitleCard(
+                    showWelcome: true,
+                    showRiddle: tutorialPhase == .riddle
+                )
+                .transition(.opacity)
+                .zIndex(6)
+            }
+
+            if isTutorial, (tutorialPhase == .callouts || tutorialPhase == .brakeHint), !tutorialCalloutButtons.isEmpty {
+                TutorialButtonCalloutOverlay(
+                    buttons: tutorialCalloutButtons,
+                    cornerInset: cornerInset,
+                    cornerTop: cornerTop,
+                    cornerBottom: cornerBottom,
+                    cornerHitSize: cornerHitSize
+                )
+                .zIndex(5)
+            }
+
+            if isTutorial, tutorialPhase == .brakeHint {
+                TutorialCenterPrompt(text: "Double tap to brake")
+                    .zIndex(5)
+            }
 
             if isPaused, isPlaying {
                 PauseMenuOverlay(
                     onResume: { setPaused(false) },
                     onHome: { goHome() },
-                    onSettings: { showSettings = true }
+                    onSettings: { showSettings = true },
+                    onExit: { exitToBackground() }
                 )
                 .zIndex(10)
             }
@@ -199,7 +341,7 @@ struct WordSnakeView: View {
                 .zIndex(10)
             }
         }
-        .background(.black)
+        .background(Color.canvasBlack)
         .animation(.easeOut(duration: 0.2), value: engine.isDead)
         .animation(.easeOut(duration: 0.2), value: engine.hasWon)
         .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
@@ -210,6 +352,8 @@ struct WordSnakeView: View {
         .onDisappear {
             endHint()
             brakeMusicTask?.cancel()
+            tutorialEatCoachTask?.cancel()
+            purgeStrobeTask?.cancel()
             music.stop()
         }
         .onChange(of: isPlaying) { _, playing in
@@ -222,13 +366,14 @@ struct WordSnakeView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard !PreviewHost.isActive else { return }
             if phase == .active {
                 if isPlaying, !isPaused {
                     music.resume()
                 }
             } else {
                 music.pause()
-                if isPlaying {
+                if isPlaying, !tutorialIntroActive {
                     setPaused(true)
                 }
             }
@@ -246,7 +391,10 @@ struct WordSnakeView: View {
                 }
             )
         }
-        .task { await proStore.refresh() }
+        .task {
+            guard !PreviewHost.isActive else { return }
+            await proStore.refresh()
+        }
         .proPaywall(isPresented: $showPaywall)
         .alert("Settings", isPresented: $showSettings) {
             Button("OK", role: .cancel) {}
@@ -254,6 +402,9 @@ struct WordSnakeView: View {
             Text("Settings will be available in a future update.")
         }
         .onAppear { wireScoreTracking() }
+        .task {
+            await runTutorialCinematic()
+        }
         .onChange(of: engine.hasWon) { _, won in
             if won { finishRunIfNeeded(didWin: true) }
         }
@@ -295,18 +446,30 @@ struct WordSnakeView: View {
         }
         .buttonStyle(.plain)
         .disabled(!purgeButtonEnabled)
-        .opacity(purgeButtonEnabled ? 1 : 0.28)
+        .opacity(purgeButtonOpacity)
+        .animation(.easeInOut(duration: 0.35), value: purgeStrobePulse)
         .accessibilityLabel("Purge")
+    }
+
+    private var purgeButtonOpacity: CGFloat {
+        if isPurgeStrobing { return purgeStrobePulse }
+        if tutorialHUDLit { return 1 }
+        return purgeButtonEnabled ? 1 : 0.28
     }
 
     private var hintButton: some View {
         Button(action: showHint) {
-            cornerIcon(visibleHint == nil ? "hint off" : "hint on")
+            cornerIcon(hintIconOn ? "hint on" : "hint off")
+                .animation(nil, value: hintIconOn)
         }
         .buttonStyle(.plain)
         .disabled(!hintButtonEnabled)
-        .opacity(hintButtonEnabled || visibleHint != nil ? 1 : 0.28)
+        .opacity(tutorialHUDLit || hintButtonEnabled || visibleHint != nil ? 1 : 0.28)
         .accessibilityLabel("Hint")
+    }
+
+    private var hintIconOn: Bool {
+        visibleHint != nil || tutorialHUDLit
     }
 
     private var scoreLabel: some View {
@@ -341,8 +504,8 @@ struct WordSnakeView: View {
             cornerIcon(isPaused ? "play" : "pause")
         }
         .buttonStyle(.plain)
-        .disabled(!isPlaying && !isPaused)
-        .opacity(isPlaying || isPaused ? 1 : 0.28)
+        .disabled((!isPlaying && !isPaused) || tutorialIntroActive)
+        .opacity(tutorialHUDLit || isPlaying || isPaused ? 1 : 0.28)
         .accessibilityLabel(isPaused ? "Resume" : "Pause")
     }
 
@@ -352,7 +515,7 @@ struct WordSnakeView: View {
         }
         .buttonStyle(.plain)
         .disabled(!boostButtonEnabled)
-        .opacity(boostButtonEnabled ? 1 : 0.28)
+        .opacity(tutorialHUDLit || boostButtonEnabled ? 1 : 0.28)
         .accessibilityLabel("Boost")
     }
 
@@ -393,16 +556,20 @@ struct WordSnakeView: View {
     }
 
     private var purgeButtonEnabled: Bool {
-        guard isPlaying, !isPaused, engine.canPurge else { return false }
+        guard isPlaying, !isPaused, !tutorialIntroActive, engine.canPurge else { return false }
         if engine.mode == .classic { return false }
-        if engine.mode == .timeAttack { return true }
+        if isTutorial || engine.mode == .timeAttack { return true }
         if purgesUsedThisRun < purgeCap { return true }
         return !proStore.isPro && !extraPurgesUnlocked && purgesUsedThisRun < TierRules.purgesPerGame
     }
 
     private var hintButtonEnabled: Bool {
         guard engine.mode == .dailyWord else { return false }
-        guard isPlaying, !isPaused, visibleHint == nil else { return false }
+        guard isPlaying, !isPaused, !tutorialIntroActive else { return false }
+        if isTutorial {
+            return visibleHint == nil || hintIsCoach
+        }
+        guard visibleHint == nil else { return false }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
             return engine.revealedSlots.count < engine.word.count
@@ -411,11 +578,11 @@ struct WordSnakeView: View {
     }
 
     private var boostButtonEnabled: Bool {
-        isPlaying && !isPaused && engine.canBoost
+        isPlaying && !isPaused && !tutorialIntroActive && engine.canBoost
     }
 
     private func requestBoost() {
-        guard isPlaying, !isPaused else { return }
+        guard isPlaying, !isPaused, !tutorialIntroActive else { return }
         guard engine.tryBoost() else { return }
         brakeMusicTask?.cancel()
         brakeMusicTask = nil
@@ -423,7 +590,7 @@ struct WordSnakeView: View {
     }
 
     private func requestBrake() {
-        guard isPlaying, !isPaused else { return }
+        guard isPlaying, !isPaused, !tutorialIntroActive else { return }
         guard engine.tryBrake() else { return }
         music.setPlaybackRate(hintMusicRate)
         brakeMusicTask?.cancel()
@@ -436,7 +603,7 @@ struct WordSnakeView: View {
     }
 
     private var isShowingTextHint: Bool {
-        visibleHint != nil && hintsUsedThisRun <= TierRules.textHintsPerGame
+        visibleHint != nil && !hintIsCoach && hintsUsedThisRun <= TierRules.textHintsPerGame
     }
 
     private func syncMusicRate() {
@@ -449,15 +616,22 @@ struct WordSnakeView: View {
     }
 
     private func requestPurge() {
-        guard isPlaying, engine.canPurge else { return }
-        if engine.mode != .timeAttack, purgesUsedThisRun >= purgeCap {
+        guard isPlaying, !tutorialIntroActive, engine.canPurge else { return }
+        if !isTutorial, engine.mode != .timeAttack, purgesUsedThisRun >= purgeCap {
             if !proStore.isPro, !extraPurgesUnlocked {
                 presentAdUnlock(.extraPurges)
             }
             return
         }
         if engine.tryPurge() {
-            if engine.mode != .timeAttack {
+            if isTutorial {
+                tutorialEatCoachTask?.cancel()
+                withAnimation(.easeOut(duration: 0.6)) {
+                    visibleHint = nil
+                    hintIsCoach = false
+                }
+            }
+            if !isTutorial, engine.mode != .timeAttack {
                 purgesUsedThisRun += 1
                 scoreTracker.recordPurge()
             }
@@ -467,7 +641,9 @@ struct WordSnakeView: View {
     private func requestNextRun() {
         endHint()
         isPaused = false
-        daily.rollIfNeeded()
+        if !isTutorial {
+            daily.rollIfNeeded()
+        }
         beginNextRun()
     }
 
@@ -475,8 +651,13 @@ struct WordSnakeView: View {
         endHint()
         brakeMusicTask?.cancel()
         brakeMusicTask = nil
+        tutorialEatCoachTask?.cancel()
         music.stop()
         onHome()
+    }
+
+    private func exitToBackground() {
+        UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
     }
 
     private func beginNextRun() {
@@ -490,7 +671,19 @@ struct WordSnakeView: View {
         letterHintsUnlocked = false
         extraPurgesUnlocked = false
         runScoreSaved = false
-        if engine.mode == .timeAttack {
+        if isTutorial {
+            engine.reset(to: Array("snakespeare"), mode: .dailyWord)
+            scoreTracker.reset(wordLength: engine.word.count)
+            tutorialPhase = .playing
+            tutorialRevealAllFloaters = true
+            tutorialRevealedFloaterCount = 0
+            tutorialGridVisible = true
+            tutorialHeadGlow = 0
+            tutorialHeadOpacity = 1
+            tutorialCalloutButtons = []
+            purgeStrobePulse = 1
+            tutorialEatCoachTask?.cancel()
+        } else if engine.mode == .timeAttack {
             engine.reset(to: nil, mode: .timeAttack)
             scoreTracker.reset(wordLength: 0)
         } else if engine.mode == .classic {
@@ -506,16 +699,40 @@ struct WordSnakeView: View {
 
     private func wireScoreTracking() {
         engine.onLetterSwallowed = { isCorrect in
+            // Swallow runs inside Canvas/`advance`. Hop off the render pass or @State
+            // (the coach banner) is dropped and the player sees nothing.
+            if isTutorial {
+                Task { @MainActor in
+                    handleTutorialLetter(isCorrect: isCorrect)
+                }
+                return
+            }
             guard engine.mode == .dailyWord else { return }
             scoreTracker.recordLetter(isCorrect: isCorrect)
         }
         engine.onWordScored = { _ in }
     }
 
+    @MainActor
+    private func handleTutorialLetter(isCorrect: Bool) {
+        tutorialEatCoachTask?.cancel()
+        if isCorrect {
+            if visibleHint == Self.tutorialPurgeCoach {
+                withAnimation(.easeOut(duration: 0.6)) {
+                    visibleHint = nil
+                    hintIsCoach = false
+                }
+            }
+            return
+        }
+        showTutorialCoach(Self.tutorialPurgeCoach)
+        strobePurgeButton()
+    }
+
     private func finishRunIfNeeded(didWin: Bool) {
         guard !runScoreSaved else { return }
         runScoreSaved = true
-        if engine.mode == .classic {
+        if isTutorial || engine.mode == .classic {
             return
         }
         let finalScore: Int
@@ -535,6 +752,7 @@ struct WordSnakeView: View {
     }
 
     private func togglePause() {
+        guard !tutorialIntroActive else { return }
         setPaused(!isPaused)
     }
 
@@ -561,7 +779,7 @@ struct WordSnakeView: View {
     }
 
     private func freezeHintClock() {
-        guard visibleHint != nil else { return }
+        guard visibleHint != nil, !hintIsCoach else { return }
         hintTask?.cancel()
         hintTask = nil
         if let hintDeadline {
@@ -573,7 +791,7 @@ struct WordSnakeView: View {
     }
 
     private func resumeHintClock() {
-        guard visibleHint != nil else { return }
+        guard visibleHint != nil, !hintIsCoach else { return }
         let remaining = max(hintRemaining ?? hintHold, 0)
         hintRemaining = remaining
         hintDeadline = Date().addingTimeInterval(remaining)
@@ -586,6 +804,7 @@ struct WordSnakeView: View {
     }
 
     private func presentAdUnlock(_ unlock: AdUnlock) {
+        guard !isTutorial else { return }
         setPaused(true)
         pendingAd = unlock
     }
@@ -606,7 +825,17 @@ struct WordSnakeView: View {
     }
 
     private func showHint() {
-        guard isPlaying, visibleHint == nil else { return }
+        guard isPlaying, !tutorialIntroActive else { return }
+        if !isTutorial {
+            guard visibleHint == nil else { return }
+        }
+
+        if isTutorial {
+            showTutorialHint()
+            return
+        }
+
+        guard visibleHint == nil else { return }
 
         let isTextHint: Bool
         if hintsUsedThisRun < TierRules.textHintsPerGame {
@@ -651,9 +880,192 @@ struct WordSnakeView: View {
         hintDeadline = nil
         hintRemaining = nil
         visibleHint = nil
+        hintIsCoach = false
         engine.timeScale = 1
         if isPlaying, !isPaused {
             syncMusicRate()
+        }
+        if isTutorial, isPlaying, tutorialPhase == .arrows {
+            hintIsCoach = true
+            visibleHint = Self.tutorialGuideCoach
+        }
+    }
+
+    private func showTutorialHint() {
+        tutorialEatCoachTask?.cancel()
+        hintTask?.cancel()
+        hintTask = nil
+        hintIsCoach = false
+        visibleHint = "Name of the Game"
+        engine.timeScale = hintWorldRate
+        music.setPlaybackRate(hintMusicRate)
+        hintRemaining = hintHold
+        hintDeadline = Date().addingTimeInterval(hintHold)
+        if isPaused {
+            freezeHintClock()
+        } else {
+            hintTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(hintHold))
+                guard !Task.isCancelled else { return }
+                endHint()
+            }
+        }
+    }
+
+    private func showTutorialCoach(_ message: String) {
+        tutorialEatCoachTask?.cancel()
+        hintTask?.cancel()
+        hintTask = nil
+        hintDeadline = nil
+        hintRemaining = nil
+        engine.timeScale = 1
+        if isPlaying, !isPaused {
+            syncMusicRate()
+        }
+        hintIsCoach = true
+        withAnimation(.easeInOut(duration: 0.35)) {
+            visibleHint = message
+        }
+    }
+
+    @MainActor
+    private func runTutorialCinematic() async {
+        guard isTutorial, tutorialPhase == .welcome else { return }
+        for _ in 0..<40 {
+            if !engine.floaters.isEmpty, tutorialViewport.width > 0 { break }
+            try? await Task.sleep(for: .milliseconds(50))
+            if Task.isCancelled { return }
+        }
+
+        try? await Task.sleep(for: .seconds(2))
+        if Task.isCancelled { return }
+        tutorialPhase = .riddle
+
+        try? await Task.sleep(for: .seconds(2))
+        if Task.isCancelled { return }
+        tutorialPhase = .hud
+
+        try? await Task.sleep(for: .seconds(0.7))
+        if Task.isCancelled { return }
+        tutorialPhase = .callouts
+        tutorialCalloutButtons = []
+        for button in TutorialHUDButton.allCases {
+            tutorialCalloutButtons.append(button)
+            try? await Task.sleep(for: .seconds(1.2))
+            if Task.isCancelled { return }
+        }
+
+        tutorialPhase = .brakeHint
+        try? await Task.sleep(for: .seconds(2))
+        if Task.isCancelled { return }
+
+        tutorialPhase = .field
+        tutorialOnscreenFloaterOrder = onscreenFloaterOrder()
+        tutorialRevealedFloaterCount = 0
+        tutorialRevealAllFloaters = false
+        tutorialGridVisible = false
+        let popCount = min(tutorialOnscreenFloaterOrder.count, 60)
+        for index in 0..<popCount {
+            tutorialRevealedFloaterCount = index + 1
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        tutorialRevealAllFloaters = true
+        tutorialGridVisible = true
+
+        tutorialPhase = .head
+        tutorialHeadGlow = 0
+        tutorialHeadOpacity = 0
+        withAnimation(.easeInOut(duration: 0.4)) {
+            tutorialHeadGlow = 1
+            tutorialHeadOpacity = 1
+        }
+        try? await Task.sleep(for: .seconds(0.4))
+        if Task.isCancelled { return }
+        withAnimation(.easeInOut(duration: 0.45)) {
+            tutorialHeadGlow = 0
+        }
+        try? await Task.sleep(for: .seconds(0.5))
+        if Task.isCancelled { return }
+
+        tutorialPhase = .arrows
+        showTutorialCoach(Self.tutorialGuideCoach)
+    }
+
+    private func onscreenFloaterOrder() -> [Int] {
+        let viewport = tutorialViewport
+        guard viewport.width > 0, viewport.height > 0 else { return [] }
+        let visible = CGRect(origin: engine.cameraOrigin, size: viewport).insetBy(dx: -40, dy: -40)
+        let center = CGPoint(
+            x: engine.cameraOrigin.x + viewport.width / 2,
+            y: engine.cameraOrigin.y + viewport.height / 2
+        )
+        return engine.floaters.indices.filter { index in
+            let floater = engine.floaters[index]
+            return !floater.isCollected && visible.contains(floater.position)
+        }
+        .sorted { left, right in
+            let a = engine.floaters[left].position
+            let b = engine.floaters[right].position
+            let da = hypot(a.x - center.x, a.y - center.y)
+            let db = hypot(b.x - center.x, b.y - center.y)
+            return da < db
+        }
+    }
+
+    private func strobePurgeButton() {
+        purgeStrobeTask?.cancel()
+        isPurgeStrobing = true
+        purgeStrobePulse = 1
+        purgeStrobeTask = Task { @MainActor in
+            let deadline = Date().addingTimeInterval(2)
+            while Date() < deadline {
+                withAnimation(.easeInOut(duration: 0.5)) {
+                    purgeStrobePulse = 0.32
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+                if Task.isCancelled { break }
+                withAnimation(.easeInOut(duration: 0.5)) {
+                    purgeStrobePulse = 1
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+                if Task.isCancelled { break }
+            }
+            isPurgeStrobing = false
+            purgeStrobePulse = 1
+        }
+    }
+
+    private func beginTutorialPlay() {
+        guard tutorialPhase == .arrows else { return }
+        let now = Date().timeIntervalSinceReferenceDate
+        engine.absorbIdle(until: now)
+        tutorialRevealAllFloaters = true
+        tutorialGridVisible = true
+        tutorialPhase = .playing
+        presentEatCoachAfterGuide()
+    }
+
+    private func presentEatCoachAfterGuide() {
+        tutorialEatCoachTask?.cancel()
+        withAnimation(.easeOut(duration: 1.0)) {
+            visibleHint = nil
+            hintIsCoach = false
+        }
+        tutorialEatCoachTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.0))
+            guard !Task.isCancelled, isPlaying else { return }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                hintIsCoach = true
+                visibleHint = Self.tutorialEatCoach
+            }
+            try? await Task.sleep(for: .seconds(4.5))
+            guard !Task.isCancelled else { return }
+            guard hintIsCoach, visibleHint == Self.tutorialEatCoach else { return }
+            withAnimation(.easeOut(duration: 0.9)) {
+                visibleHint = nil
+                hintIsCoach = false
+            }
         }
     }
 
@@ -719,9 +1131,13 @@ struct WordSnakeView: View {
         var resolved: [Int: GraphicsContext.ResolvedText] = [:]
         let fontName = engine.font.fontName
 
-        for floater in engine.floaters {
+        for (index, floater) in engine.floaters.enumerated() {
             guard !floater.isCollected else { continue }
             guard visible.contains(floater.position) else { continue }
+            if isTutorial, !tutorialRevealAllFloaters {
+                let allowed = tutorialOnscreenFloaterOrder.prefix(tutorialRevealedFloaterCount)
+                guard allowed.contains(index) else { continue }
+            }
             let sizeKey = Int(floater.fontSize.rounded())
             let cacheKey = sizeKey &* 64 &+ Int(floater.character.asciiValue ?? 0)
             let text: GraphicsContext.ResolvedText
@@ -745,11 +1161,18 @@ struct WordSnakeView: View {
         }
     }
 
-    private func draw(_ glyphs: [WordSnakeEngine.Glyph], in context: GraphicsContext) {
+    private func draw(
+        _ glyphs: [WordSnakeEngine.Glyph],
+        in context: GraphicsContext,
+        camera: CGPoint,
+        viewport: CGSize
+    ) {
         let font = Font(engine.font)
         var resolved: [Character: GraphicsContext.ResolvedText] = [:]
+        let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -80, dy: -80)
 
-        for glyph in glyphs where !glyph.character.isWhitespace {
+        for (index, glyph) in glyphs.enumerated() where !glyph.character.isWhitespace {
+            guard visible.contains(glyph.position) else { continue }
             let text: GraphicsContext.ResolvedText
             if let cached = resolved[glyph.character] {
                 text = cached
@@ -760,24 +1183,33 @@ struct WordSnakeView: View {
                 resolved[glyph.character] = text
             }
 
+            let introGlow = index == 0 ? tutorialHeadGlow : 0
+            let glow = max(glyph.glow, introGlow)
+            let fade = index == 0 ? tutorialHeadOpacity : 1
+
             var layer = context
-            layer.opacity = Double(glyph.opacity)
+            layer.opacity = Double(glyph.opacity) * Double(fade)
             layer.translateBy(x: glyph.position.x, y: glyph.position.y)
             layer.rotate(by: .radians(Double(glyph.angle)))
             layer.scaleBy(x: glyph.scale, y: glyph.scale)
-            if glyph.glow > 0.02 {
+            if glow > 0.02 {
                 var bloom = layer
                 bloom.addFilter(.blur(radius: 12))
-                bloom.opacity = Double(glyph.glow) * 0.9
+                bloom.opacity = Double(glow) * 0.9
                 bloom.draw(text, at: .zero, anchor: .center)
                 var halo = layer
                 halo.addFilter(.blur(radius: 5))
-                halo.opacity = Double(glyph.glow)
+                halo.opacity = Double(glow)
                 halo.draw(text, at: .zero, anchor: .center)
             }
             layer.draw(text, at: .zero, anchor: .center)
         }
     }
+}
+
+extension Color {
+    /// Playfield and menu canvas (`#010101`).
+    static let canvasBlack = Color(red: 1 / 255, green: 1 / 255, blue: 1 / 255)
 }
 
 #Preview {

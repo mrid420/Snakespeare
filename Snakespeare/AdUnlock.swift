@@ -42,7 +42,7 @@ struct AdUnlockSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.canvasBlack.ignoresSafeArea()
             VStack(spacing: 18) {
                 Text(unlock.title)
                     .font(.system(size: 20, weight: .semibold, design: .rounded))

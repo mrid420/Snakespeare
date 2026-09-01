@@ -19,12 +19,15 @@ struct TouchControlOverlay: UIViewRepresentable {
     var onBrake: () -> Void
     /// Any play-area touch: tap or drag. Used to drop a live hint and leave slow-mo.
     var onPlayTouch: () -> Void
+    /// First move past the joystick dead zone. Tutorial uses this to drop the drag prompt.
+    var onDragBegan: () -> Void = {}
 
     func makeUIView(context: Context) -> TouchControlView {
         let view = TouchControlView()
         view.onSteer = onSteer
         view.onBrake = onBrake
         view.onPlayTouch = onPlayTouch
+        view.onDragBegan = onDragBegan
         view.isGameOver = isGameOver
         view.isPaused = isPaused
         return view
@@ -34,6 +37,7 @@ struct TouchControlOverlay: UIViewRepresentable {
         uiView.onSteer = onSteer
         uiView.onBrake = onBrake
         uiView.onPlayTouch = onPlayTouch
+        uiView.onDragBegan = onDragBegan
         uiView.isGameOver = isGameOver
         uiView.isPaused = isPaused
     }
@@ -43,6 +47,7 @@ final class TouchControlView: UIView {
     var onSteer: ((CGFloat) -> Void)?
     var onBrake: (() -> Void)?
     var onPlayTouch: (() -> Void)?
+    var onDragBegan: (() -> Void)?
     var isGameOver = false
     var isPaused = false
 
@@ -116,7 +121,10 @@ final class TouchControlView: UIView {
         if let latest = samples.last {
             let point = latest.location(in: self)
             if hypot(point.x - origin.x, point.y - origin.y) >= deadZone {
-                didDrag = true
+                if !didDrag {
+                    didDrag = true
+                    onDragBegan?()
+                }
             }
             reportSteer(from: origin, to: point)
         }
@@ -136,6 +144,9 @@ final class TouchControlView: UIView {
         let point = touch.location(in: self)
         if didDrag || hypot(point.x - origin.x, point.y - origin.y) >= deadZone {
             lastTapTime = 0
+            if !didDrag {
+                onDragBegan?()
+            }
             // Final sample so a light, brief flick still latches a heading.
             reportSteer(from: origin, to: point)
         } else {

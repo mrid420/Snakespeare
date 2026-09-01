@@ -5,74 +5,75 @@
 
 import SwiftUI
 
-/// Placeholder launch screen shown on every app start, before a run begins.
+/// Launch screen shown on every app start, before a run begins.
 struct StartScreen: View {
     var onPlay: (GameMode) -> Void
+    var onTutorial: (GameMode) -> Void
 
     @Environment(ProStore.self) private var proStore
     @State private var showPaywall = false
     @State private var showRestoreAlert = false
-    @State private var comingSoonTitle: String?
+    @State private var showSettings = false
+    @State private var showComingSoon = false
+    @State private var showScore = false
+    @State private var showModes = false
+    @State private var showTutorialModes = false
     @State private var careerScore = 0
+
+    private var showingSubmenu: Bool {
+        showModes || showTutorialModes
+    }
 
     var body: some View {
         ZStack {
-            Color.black
+            Color.canvasBlack
                 .ignoresSafeArea()
 
-            VStack(spacing: 20) {
-                Text("\(careerScore)")
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .monospacedDigit()
-                    .accessibilityLabel("Score \(careerScore)")
+            CurvedTitleMarquee()
+                .ignoresSafeArea()
 
-                outlinedButton("Daily Word") { onPlay(.dailyWord) }
-                    .accessibilityLabel("Daily Word")
-
-                outlinedButton("Time Attack") { onPlay(.timeAttack) }
-                    .accessibilityLabel("Time Attack")
-
-                outlinedButton("Classic") { onPlay(.classic) }
-                    .accessibilityLabel("Classic")
-
-                if proStore.isPro {
-                    Text("Pro")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.4))
+            VStack {
+                HStack {
+                    Spacer()
+                    if !proStore.isPro {
+                        Button("go pro", action: presentPaywall)
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(.white)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Go Pro")
+                    }
                 }
+                .padding(.top, 54)
+                .padding(.trailing, 24)
 
-                VStack(spacing: 12) {
-                    featureButton("Categories") { openProFeature("Categories") }
-                    featureButton("Create a game") { openProFeature("Create a game") }
-                    featureButton("Archives") { openProFeature("Archives") }
-                }
+                Spacer()
 
-                if !proStore.isPro {
-                    Button("Go Pro") {
-                        guard proStore.isConfigured else {
-                            proStore.presentNotice("Add your RevenueCat API key in RevenueCatConfig.swift.")
-                            showRestoreAlert = true
-                            return
+                HStack {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if showModes {
+                            menuItem("daily") { onPlay(.dailyWord) }
+                            menuItem("time attack") { onPlay(.timeAttack) }
+                            menuItem("classic") { onPlay(.classic) }
+                            menuItem("back") { showModes = false }
+                                .padding(.top, 8)
+                        } else if showTutorialModes {
+                            menuItem("daily") { onTutorial(.dailyWord) }
+                            menuItem("time attack") { showComingSoon = true }
+                            menuItem("classic") { showComingSoon = true }
+                            menuItem("back") { showTutorialModes = false }
+                                .padding(.top, 8)
+                        } else {
+                            menuItem("play") { showModes = true }
+                            menuItem("tutorial") { showTutorialModes = true }
+                            menuItem("settings") { showSettings = true }
+                            menuItem("score") { showScore = true }
                         }
-                        showPaywall = true
                     }
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Go Pro")
+                    Spacer()
                 }
-
-                Button("Restore") {
-                    Task {
-                        await proStore.restore()
-                        showRestoreAlert = proStore.restoreMessage != nil
-                    }
-                }
-                .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.45))
-                .buttonStyle(.plain)
-                .accessibilityLabel("Restore Purchases")
+                .padding(.leading, 24)
+                .padding(.bottom, 40)
+                .animation(.easeOut(duration: 0.2), value: showingSubmenu)
             }
         }
         .statusBarHidden()
@@ -80,6 +81,7 @@ struct StartScreen: View {
         .task {
             ScoreStore.ensureCareerSeeded()
             careerScore = ScoreStore.careerScore
+            guard !PreviewHost.isActive else { return }
             WordLexicon.prewarm()
             GameMusicPlayer.prewarm()
             await proStore.refresh()
@@ -90,52 +92,49 @@ struct StartScreen: View {
         } message: {
             Text(proStore.restoreMessage ?? "")
         }
-        .alert("Coming soon", isPresented: Binding(
-            get: { comingSoonTitle != nil },
-            set: { if !$0 { comingSoonTitle = nil } }
-        )) {
+        .alert("Settings", isPresented: $showSettings) {
+            Button("Restore") {
+                Task {
+                    await proStore.restore()
+                    showRestoreAlert = proStore.restoreMessage != nil
+                }
+            }
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(comingSoonTitle ?? "") is a Pro feature and isn’t in this build yet.")
+            Text("Settings will be available in a future update.")
+        }
+        .alert("Tutorial", isPresented: $showComingSoon) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("This tutorial isn’t in this build yet.")
+        }
+        .alert("Score", isPresented: $showScore) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("\(careerScore)")
         }
     }
 
-    private func openProFeature(_ name: String) {
-        if proStore.isPro {
-            comingSoonTitle = name
-        } else if proStore.isConfigured {
-            showPaywall = true
-        } else {
+    private func presentPaywall() {
+        guard proStore.isConfigured else {
             proStore.presentNotice("Add your RevenueCat API key in RevenueCatConfig.swift.")
             showRestoreAlert = true
+            return
         }
+        showPaywall = true
     }
 
-    private func featureButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func menuItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 15, weight: .medium, design: .rounded))
-            .foregroundStyle(.white.opacity(proStore.isPro ? 0.7 : 0.4))
+            .font(.system(size: 26.4, weight: .regular))
+            .foregroundStyle(.white)
             .buttonStyle(.plain)
-    }
-
-    private func outlinedButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.9))
-                .padding(.horizontal, 36)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(.white.opacity(0.45), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
+            .accessibilityLabel(title)
     }
 }
 
 #Preview {
-    StartScreen(onPlay: { _ in })
+    StartScreen(onPlay: { _ in }, onTutorial: { _ in })
         .environment(ProStore())
         .environment(DailyProgress())
         .preferredColorScheme(.dark)

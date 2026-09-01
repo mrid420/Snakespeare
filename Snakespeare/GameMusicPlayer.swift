@@ -13,11 +13,13 @@ final class GameMusicPlayer {
 
     /// Decode the track on the start menu so the first run does not wait on I/O.
     static func prewarm() {
+        guard !PreviewHost.isActive else { return }
         guard prepared == nil else { return }
         prepared = makePlayer()
     }
 
     func play() {
+        guard !PreviewHost.isActive else { return }
         if player == nil {
             player = Self.prepared
             Self.prepared = nil
@@ -38,6 +40,7 @@ final class GameMusicPlayer {
     }
 
     func resume() {
+        guard !PreviewHost.isActive else { return }
         if player == nil {
             play()
             return

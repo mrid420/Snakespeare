@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var hasStarted: Bool
     @State private var runWord: [Character]
     @State private var runMode: GameMode
+    @State private var isTutorial = false
     @State private var proStore = ProStore()
     @State private var daily = DailyProgress()
 
@@ -23,25 +24,39 @@ struct ContentView: View {
     var body: some View {
         Group {
             if hasStarted {
-                WordSnakeView(mode: runMode, startingWord: runWord) {
+                WordSnakeView(mode: runMode, startingWord: runWord, isTutorial: isTutorial) {
                     hasStarted = false
+                    isTutorial = false
                 }
             } else {
-                StartScreen { mode in
-                    runMode = mode
-                    if mode == .dailyWord {
-                        daily.rollIfNeeded()
-                        runWord = proStore.isPro ? WordBank.shared.next() : daily.todaysWord
-                    } else {
-                        runWord = []
+                StartScreen(
+                    onPlay: { mode in
+                        isTutorial = false
+                        beginRun(mode: mode)
+                    },
+                    onTutorial: { mode in
+                        isTutorial = true
+                        beginRun(mode: mode)
                     }
-                    hasStarted = true
-                }
+                )
             }
         }
         .environment(proStore)
         .environment(daily)
         .preferredColorScheme(.dark)
+    }
+
+    private func beginRun(mode: GameMode) {
+        runMode = mode
+        if isTutorial {
+            runWord = mode == .dailyWord ? Array("snakespeare") : []
+        } else if mode == .dailyWord {
+            daily.rollIfNeeded()
+            runWord = proStore.isPro ? WordBank.shared.next() : daily.todaysWord
+        } else {
+            runWord = []
+        }
+        hasStarted = true
     }
 }
 
