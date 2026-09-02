@@ -156,6 +156,7 @@ enum TutorialHUDButton: Int, CaseIterable, Hashable {
 struct TutorialTitleCard: View {
     var showWelcome: Bool
     var showRiddle: Bool
+    var riddle: String
 
     @State private var welcomeOpacity: CGFloat = 0
 
@@ -172,11 +173,13 @@ struct TutorialTitleCard: View {
                         .opacity(welcomeOpacity)
                 }
                 if showRiddle {
-                    Text("Each day brings a fresh riddle. Solve it well")
+                    Text(riddle)
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
+                        .lineLimit(riddle.contains("\n") ? 2 : 1)
+                        .minimumScaleFactor(0.72)
+                        .padding(.horizontal, 24)
                         .transition(.opacity)
                 }
             }

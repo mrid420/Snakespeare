@@ -173,6 +173,34 @@ final class WordLexicon {
         return results
     }
 
+    /// A long playable completion of `prefix`, strictly at least `minLength`. Nil when nothing longer exists.
+    func longestPlayableCompletion(after prefix: [Character], minLength: Int, maxLength: Int) -> [Character]? {
+        guard minLength <= maxLength, let start = node(after: prefix[...]) else { return nil }
+
+        var node = start
+        var word = prefix
+        while word.count < maxLength {
+            let options = node.children.compactMap { letter, child -> (Character, Node)? in
+                canReachPlayableWord(word + [letter], minLength: minLength, maxLength: maxLength)
+                    ? (letter, child)
+                    : nil
+            }
+            guard !options.isEmpty else { break }
+            let growing = options.filter { letter, _ in
+                canReachPlayableWord(word + [letter], minLength: max(minLength, word.count + 2), maxLength: maxLength)
+            }
+            let pick = (growing.isEmpty ? options : growing).randomElement() ?? options[0]
+            word.append(pick.0)
+            node = pick.1
+        }
+
+        while word.count >= minLength {
+            if isPlayableWord(word) { return word }
+            word.removeLast()
+        }
+        return nil
+    }
+
     private func randomCompletion(from start: Node, soFar: [Character], minLength: Int, maxLength: Int) -> [Character]? {
         var node = start
         var word = soFar
