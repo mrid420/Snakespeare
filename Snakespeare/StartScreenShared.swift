@@ -10,6 +10,8 @@ struct StartScreenSession {
     let isPro: Bool
     var showModes: Binding<Bool>
     var showTutorialModes: Binding<Bool>
+    /// True when an overlay covers the start screen — marquees should freeze.
+    var marqueePaused: Bool = false
     let onPlay: (GameMode) -> Void
     let onTutorial: (GameMode) -> Void
     let onSettings: () -> Void
@@ -90,7 +92,7 @@ struct StartScreenMenu: View {
         }
         .padding(.leading, 24)
         .padding(.bottom, 40)
-        .animation(.easeOut(duration: 0.2), value: session.showingSubmenu)
+        .animation(nil, value: session.showingSubmenu)
     }
 
     private func menuItem(_ title: String, action: @escaping () -> Void) -> some View {

@@ -11,40 +11,118 @@ struct CurvedTitleMarquee: View {
     var word: String = "snakespeare"
     /// Matches in-game cruise; easy to retune.
     var speed: CGFloat = 120
+    var layers: [MarqueeLayer]
+    /// Freeze the ribbon without advancing wall-clock motion.
+    var isPaused: Bool = false
+
+    init(
+        word: String = "snakespeare",
+        speed: CGFloat = 120,
+        verticalOffset: CGFloat = 0,
+        fontSize: CGFloat? = nil,
+        isPaused: Bool = false
+    ) {
+        self.word = word
+        self.speed = speed
+        self.layers = [MarqueeLayer(verticalOffset: verticalOffset, fontSize: fontSize)]
+        self.isPaused = isPaused
+    }
+
+    init(
+        word: String = "snakespeare",
+        speed: CGFloat = 120,
+        layers: [MarqueeLayer],
+        isPaused: Bool = false
+    ) {
+        self.word = word
+        self.speed = speed
+        self.layers = layers
+        self.isPaused = isPaused
+    }
 
     var body: some View {
         GeometryReader { geo in
-            AnimatedCurvedTitle(word: word, size: geo.size, speed: speed)
+            AnimatedCurvedTitle(
+                word: word,
+                size: geo.size,
+                speed: speed,
+                layers: layers,
+                isPaused: isPaused
+            )
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
+struct MarqueeLayer {
+    var verticalOffset: CGFloat = 0
+    var fontSize: CGFloat? = nil
+}
+
 private struct AnimatedCurvedTitle: View {
     let speed: CGFloat
-    let layout: MarqueeLayout
+    let layouts: [MarqueeLayout]
+    let isPaused: Bool
+    /// Wall-clock seconds skipped while paused, so resume continues from the freeze frame.
+    @State private var pauseOffset: TimeInterval = 0
+    @State private var pauseBegan: TimeInterval?
 
-    init(word: String, size: CGSize, speed: CGFloat) {
+    init(word: String, size: CGSize, speed: CGFloat, layers: [MarqueeLayer], isPaused: Bool) {
         self.speed = speed
-        self.layout = MarqueeLayout(word: word, size: size)
+        self.isPaused = isPaused
+        self.layouts = layers.map { layer in
+            MarqueeLayout(
+                word: word,
+                size: size,
+                verticalOffset: layer.verticalOffset,
+                fontSize: layer.fontSize
+            )
+        }
     }
 
     var body: some View {
-        TimelineView(.animation) { timeline in
-            let cycle = max(layout.cycleLength, 1)
-            let elapsed = timeline.date.timeIntervalSinceReferenceDate
-            let shift = CGFloat(elapsed) * speed
-            let wrapped = shift.truncatingRemainder(dividingBy: cycle)
-
-            ZStack {
-                ForEach(layout.glyphs(shift: wrapped, time: elapsed), id: \.id) { glyph in
-                    Text(glyph.character)
-                        .font(Font(layout.font))
-                        .foregroundStyle(.white)
-                        .rotationEffect(.radians(glyph.angle))
-                        .position(glyph.point)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isPaused)) { timeline in
+            let wall = timeline.date.timeIntervalSinceReferenceDate
+            let elapsed: TimeInterval = {
+                if let began = pauseBegan {
+                    return began - pauseOffset
                 }
+                return wall - pauseOffset
+            }()
+            let shift = CGFloat(elapsed) * speed
+            Canvas { context, _ in
+                for layout in layouts {
+                    let wrapped = shift.truncatingRemainder(dividingBy: max(layout.cycleLength, 1))
+                    for glyph in layout.glyphs(shift: wrapped, time: elapsed) {
+                        let resolved = context.resolve(
+                            Text(glyph.character)
+                                .font(Font(layout.font))
+                                .foregroundColor(.white)
+                        )
+                        context.drawLayer { layer in
+                            layer.translateBy(x: glyph.point.x, y: glyph.point.y)
+                            layer.rotate(by: .radians(glyph.angle))
+                            layer.draw(resolved, at: .zero, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: isPaused, initial: false) { _, paused in
+            let now = Date.timeIntervalSinceReferenceDate
+            if paused {
+                if pauseBegan == nil {
+                    pauseBegan = now
+                }
+            } else if let began = pauseBegan {
+                pauseOffset += now - began
+                pauseBegan = nil
+            }
+        }
+        .onAppear {
+            if isPaused, pauseBegan == nil {
+                pauseBegan = Date.timeIntervalSinceReferenceDate
             }
         }
     }
@@ -67,15 +145,19 @@ private struct MarqueeLayout {
     private let advances: [CGFloat]
     private let samples: [(point: CGPoint, angle: CGFloat, length: CGFloat)]
     private let pathLength: CGFloat
+    /// Arc-length of the original offset curve inside the extended path (wave uses this range).
+    private let waveStart: CGFloat
+    private let waveEnd: CGFloat
     /// How far the ribbon can drift off the drawn baseline, in points.
     private let waveAmplitude: CGFloat = 14
     /// Seconds for one full undulation.
     private let wavePeriod: CGFloat = 5.5
 
-    init(word: String, size: CGSize) {
+    init(word: String, size: CGSize, verticalOffset: CGFloat = 0, fontSize: CGFloat? = nil) {
         self.word = word
         self.size = size
-        let fontSize = max(min(size.width * 0.31, 140), 72)
+        let autoSize = Self.defaultFontSize(in: size)
+        let fontSize = fontSize ?? autoSize
         self.fontSize = fontSize
         let font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
         self.font = font
@@ -91,9 +173,19 @@ private struct MarqueeLayout {
         let wordWidth = advances.reduce(0, +)
         self.cycleLength = wordWidth
 
-        let samples = Self.sample(Self.makePath(in: size))
+        let base = Self.sample(Self.makePath(in: size))
+        let offsetSamples = Self.offset(base, by: verticalOffset)
+        let lead = max(size.width, abs(verticalOffset) + fontSize * 1.6)
+        let samples = Self.extendEnds(offsetSamples, by: lead)
         self.samples = samples
         self.pathLength = samples.last?.length ?? 0
+        let originalLength = offsetSamples.last?.length ?? 0
+        self.waveStart = lead
+        self.waveEnd = lead + originalLength
+    }
+
+    static func defaultFontSize(in size: CGSize) -> CGFloat {
+        max(min(size.width * 0.31, 140), 72)
     }
 
     func glyphs(shift: CGFloat, time: TimeInterval) -> [Glyph] {
@@ -111,6 +203,10 @@ private struct MarqueeLayout {
                 cursor += advance
                 guard distance >= 0, distance <= pathLength else { continue }
                 guard let pose = pose(at: distance, time: time) else { continue }
+                let pad = fontSize
+                guard pose.point.x >= -pad, pose.point.x <= size.width + pad,
+                      pose.point.y >= -pad, pose.point.y <= size.height + pad
+                else { continue }
                 result.append(
                     Glyph(
                         id: "\(copy)-\(index)",
@@ -126,17 +222,18 @@ private struct MarqueeLayout {
 
     private func pose(at distance: CGFloat, time: TimeInterval) -> (point: CGPoint, angle: CGFloat)? {
         guard let base = basePose(at: distance) else { return nil }
-        let u = distance / pathLength
+        let inner = max(waveEnd - waveStart, 1)
+        let u = min(max((distance - waveStart) / inner, 0), 1)
         let envelope = sin(.pi * u)
         let phase = CGFloat(time) * (2 * .pi / wavePeriod)
         let wave =
             sin(u * 2 * .pi * 1.15 - phase) * 0.7
             + sin(u * 2 * .pi * 0.55 + phase * 0.65) * 0.3
         let offset = wave * waveAmplitude * envelope
-        let spatial = (2 * .pi * 1.15 / pathLength) * cos(u * 2 * .pi * 1.15 - phase) * 0.7
-            + (2 * .pi * 0.55 / pathLength) * cos(u * 2 * .pi * 0.55 + phase * 0.65) * 0.3
+        let spatial = (2 * .pi * 1.15 / inner) * cos(u * 2 * .pi * 1.15 - phase) * 0.7
+            + (2 * .pi * 0.55 / inner) * cos(u * 2 * .pi * 0.55 + phase * 0.65) * 0.3
         let slope = spatial * waveAmplitude * envelope
-            + wave * waveAmplitude * cos(.pi * u) * (.pi / pathLength)
+            + wave * waveAmplitude * cos(.pi * u) * (.pi / inner)
         let nx = -sin(base.angle)
         let ny = cos(base.angle)
         let point = CGPoint(x: base.point.x + nx * offset, y: base.point.y + ny * offset)
@@ -166,7 +263,7 @@ private struct MarqueeLayout {
             x: a.point.x + (b.point.x - a.point.x) * t,
             y: a.point.y + (b.point.y - a.point.y) * t
         )
-        return (point, a.angle + (b.angle - a.angle) * t)
+        return (point, Self.lerpAngle(a.angle, b.angle, t: t))
     }
 
     /// SVG curve shape, pinned to the original off-screen start and end.
@@ -176,8 +273,10 @@ private struct MarqueeLayout {
     private static func makePath(in size: CGSize) -> [(start: CGPoint, c1: CGPoint, c2: CGPoint, end: CGPoint)] {
         let svgStart = CGPoint(x: 0.141602, y: 14.1874)
         let svgEnd = CGPoint(x: 1363.14, y: 787.688)
-        let start = CGPoint(x: -size.width * 0.30, y: size.height * 0.29)
-        let end = CGPoint(x: size.width * 1.18, y: size.height * 0.63)
+        let dx = size.width * 0.21
+        let dy = size.height * 0.21
+        let start = CGPoint(x: -size.width * 0.55 + dx, y: size.height * 0.29 + dy)
+        let end = CGPoint(x: size.width * 1.43 + dx, y: size.height * 0.63 + dy)
 
         let svgDX = svgEnd.x - svgStart.x
         let svgDY = svgEnd.y - svgStart.y
@@ -229,6 +328,89 @@ private struct MarqueeLayout {
             }
         }
         return samples
+    }
+
+    /// Moves the polyline along its left-hand normal, keeping the *original* curve's tangent
+    /// angle for letter orientation. Recomputing tangents from the shifted points fails at
+    /// cusps (where the offset exceeds the local radius of curvature and the polyline folds
+    /// back on itself). Using the source angle means letters always face the right way.
+    private static func offset(
+        _ samples: [(point: CGPoint, angle: CGFloat, length: CGFloat)],
+        by distance: CGFloat
+    ) -> [(point: CGPoint, angle: CGFloat, length: CGFloat)] {
+        guard abs(distance) > 0.5, samples.count >= 2 else { return samples }
+
+        var result: [(point: CGPoint, angle: CGFloat, length: CGFloat)] = []
+        result.reserveCapacity(samples.count)
+        var length: CGFloat = 0
+        var prevPoint: CGPoint?
+        for sample in samples {
+            let nx = -sin(sample.angle)
+            let ny = cos(sample.angle)
+            let point = CGPoint(
+                x: sample.point.x + nx * distance,
+                y: sample.point.y + ny * distance
+            )
+            if let prev = prevPoint {
+                let step = hypot(point.x - prev.x, point.y - prev.y)
+                let progress = (point.x - prev.x) * cos(sample.angle)
+                    + (point.y - prev.y) * sin(sample.angle)
+                if progress <= 0 || step < 0.35 { continue }
+                length += step
+            }
+            prevPoint = point
+            result.append((point, sample.angle, length))
+        }
+        return result.count >= 2 ? result : samples
+    }
+
+    /// Straight runways off both ends so letters are born and die off-screen,
+    /// even after a large parallel offset has pulled the curve inward.
+    private static func extendEnds(
+        _ samples: [(point: CGPoint, angle: CGFloat, length: CGFloat)],
+        by distance: CGFloat
+    ) -> [(point: CGPoint, angle: CGFloat, length: CGFloat)] {
+        guard distance > 1, let first = samples.first, let last = samples.last else { return samples }
+
+        let steps = 8
+        var result: [(point: CGPoint, angle: CGFloat, length: CGFloat)] = []
+        result.reserveCapacity(samples.count + steps * 2)
+
+        var length: CGFloat = 0
+        for i in 0..<steps {
+            let t = CGFloat(steps - i) / CGFloat(steps)
+            let point = CGPoint(
+                x: first.point.x - cos(first.angle) * distance * t,
+                y: first.point.y - sin(first.angle) * distance * t
+            )
+            result.append((point, first.angle, length))
+            if i + 1 < steps {
+                length += distance / CGFloat(steps)
+            }
+        }
+        length += distance / CGFloat(steps)
+
+        for sample in samples {
+            result.append((sample.point, sample.angle, sample.length + length))
+        }
+
+        let base = length + last.length
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let point = CGPoint(
+                x: last.point.x + cos(last.angle) * distance * t,
+                y: last.point.y + sin(last.angle) * distance * t
+            )
+            result.append((point, last.angle, base + distance * t))
+        }
+        return result
+    }
+
+    private static func lerpAngle(_ a: CGFloat, _ b: CGFloat, t: CGFloat) -> CGFloat {
+        var delta = b - a
+        while delta > .pi { delta -= 2 * .pi }
+        while delta < -.pi { delta += 2 * .pi }
+        return a + delta * t
     }
 
     private static func cubic(_ p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ p1: CGPoint, t: CGFloat) -> CGPoint {

@@ -11,7 +11,7 @@ enum StartScreenVariant {
     case option2
     case option3
 
-    static let current: StartScreenVariant = .option1
+    static let current: StartScreenVariant = .option2
 }
 
 /// Launch screen shown on every app start, before a run begins.
@@ -27,6 +27,15 @@ struct StartScreen: View {
     @State private var showModes = false
     @State private var showTutorialModes = false
     @State private var careerScore = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var marqueePaused: Bool {
+        showPaywall
+            || showRestoreAlert
+            || showSettings
+            || showScore
+            || scenePhase != .active
+    }
 
     var body: some View {
         optionView
@@ -70,6 +79,7 @@ struct StartScreen: View {
             isPro: proStore.isPro,
             showModes: $showModes,
             showTutorialModes: $showTutorialModes,
+            marqueePaused: marqueePaused,
             onPlay: onPlay,
             onTutorial: onTutorial,
             onSettings: { showSettings = true },
@@ -96,7 +106,7 @@ struct StartScreen: View {
     }
 }
 
-#Preview("Option 1") {
+#Preview("Option 2") {
     StartScreen(onPlay: { _ in }, onTutorial: { _ in })
         .environment(ProStore())
         .environment(DailyProgress())

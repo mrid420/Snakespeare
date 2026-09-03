@@ -18,7 +18,7 @@ struct StartScreenOption1: View {
             StartScreenGrid()
                 .ignoresSafeArea()
 
-            CurvedTitleMarquee()
+            CurvedTitleMarquee(isPaused: session.marqueePaused)
                 .ignoresSafeArea()
 
             VStack {
