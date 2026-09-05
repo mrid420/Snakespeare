@@ -18,8 +18,10 @@ struct StartScreenOption1: View {
             StartScreenGrid()
                 .ignoresSafeArea()
 
-            CurvedTitleMarquee(isPaused: session.marqueePaused)
-                .ignoresSafeArea()
+            if !session.isShowingRulesDetail {
+                CurvedTitleMarquee(isPaused: session.marqueePaused)
+                    .ignoresSafeArea()
+            }
 
             VStack {
                 Spacer()

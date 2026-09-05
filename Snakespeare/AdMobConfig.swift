@@ -13,7 +13,7 @@ enum AdMobConfig {
     /// Google's sample ID works for local builds; swap for your live `ca-app-pub-…~…` before release.
     static let applicationID = "ca-app-pub-3940256099942544~1458002511"
 
-    /// Rewarded ad unit used for hint / purge unlocks.
+    /// Rewarded ad unit used for hint / purge unlocks, Time Attack extra time, and Classic continue.
     #if DEBUG
     static let rewardedAdUnitID = "ca-app-pub-3940256099942544/1712485313"
     #else

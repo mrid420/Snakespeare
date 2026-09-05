@@ -26,10 +26,20 @@ enum GameMode: String, Equatable {
         }
     }
 
+    /// Flat payout for finishing Classic, or for winning Time Attack on top of per-word points.
     var winPoints: Int {
         switch self {
+        case .classic: return 50
+        case .timeAttack: return 20
+        case .dailyWord: return 0
+        }
+    }
+
+    /// Payout for each scored word in Time Attack (3 words = 30).
+    var pointsPerWord: Int {
+        switch self {
+        case .timeAttack: return 10
         case .dailyWord, .classic: return 0
-        case .timeAttack: return 50
         }
     }
 

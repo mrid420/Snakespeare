@@ -59,17 +59,19 @@ struct StartScreenOption2: View {
                 StartScreenGrid()
                     .ignoresSafeArea()
 
-                CurvedTitleMarquee(
-                    layers: [
-                        MarqueeLayer(verticalOffset: marquee5Offset, fontSize: marquee5FontSize),
-                        MarqueeLayer(verticalOffset: marquee4Offset, fontSize: marquee4FontSize),
-                        MarqueeLayer(verticalOffset: marquee3Offset, fontSize: marquee3FontSize),
-                        MarqueeLayer(verticalOffset: marquee2Offset, fontSize: marquee2FontSize),
-                        MarqueeLayer(verticalOffset: 0, fontSize: marquee1FontSize),
-                    ],
-                    isPaused: session.marqueePaused
-                )
+                if !session.isShowingRulesDetail {
+                    CurvedTitleMarquee(
+                        layers: [
+                            MarqueeLayer(verticalOffset: marquee5Offset, fontSize: marquee5FontSize),
+                            MarqueeLayer(verticalOffset: marquee4Offset, fontSize: marquee4FontSize),
+                            MarqueeLayer(verticalOffset: marquee3Offset, fontSize: marquee3FontSize),
+                            MarqueeLayer(verticalOffset: marquee2Offset, fontSize: marquee2FontSize),
+                            MarqueeLayer(verticalOffset: 0, fontSize: marquee1FontSize),
+                        ],
+                        isPaused: session.marqueePaused
+                    )
                     .ignoresSafeArea()
+                }
 
                 VStack {
                     Spacer()

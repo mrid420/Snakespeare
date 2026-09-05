@@ -5,12 +5,12 @@
 
 import Foundation
 
-/// Tracks score for a single run. Letter pickups live-update; clean-run bonus applies only on a win.
+/// Tracks score for a single run. Letter pickups live-update; clean-run bonus applies only on a Daily Word win.
 @Observable
 @MainActor
 final class RunScoreTracker {
     static let pointsPerLetter = 10
-    static let hintPenalty = 5
+    static let hintPenalty = 3
     static let purgePenalty = 3
     static let streakThreshold = 3
     static let streakBonus = 3
@@ -67,8 +67,8 @@ final class RunScoreTracker {
         }
     }
 
-    func recordWord(_ word: String) {
-        wordBonus += word.count * Self.pointsPerLetter
+    func recordWord(_: String) {
+        wordBonus += GameMode.timeAttack.pointsPerWord
     }
 
     func recordHint() {
@@ -88,16 +88,23 @@ final class RunScoreTracker {
         wordLength * Self.pointsPerLetter / 2
     }
 
-    func score(didWin: Bool) -> Int {
-        var total = correctLettersCollected * Self.pointsPerLetter
-            + wordBonus
-            + streakBonusTotal
-            - streakPenaltyTotal
-            - hintsUsed * Self.hintPenalty
-            - purgesUsed * Self.purgePenalty
-        if didWin, isCleanRun {
-            total += cleanRunBonus
+    func score(didWin: Bool, mode: GameMode = .dailyWord) -> Int {
+        let hintCost = hintsUsed * Self.hintPenalty
+        switch mode {
+        case .classic:
+            return max(0, (didWin ? mode.winPoints : 0) - hintCost)
+        case .timeAttack:
+            return max(0, wordBonus + (didWin ? mode.winPoints : 0) - hintCost)
+        case .dailyWord:
+            var total = correctLettersCollected * Self.pointsPerLetter
+                + streakBonusTotal
+                - streakPenaltyTotal
+                - hintCost
+                - purgesUsed * Self.purgePenalty
+            if didWin, isCleanRun {
+                total += cleanRunBonus
+            }
+            return max(0, total)
         }
-        return max(0, total)
     }
 }

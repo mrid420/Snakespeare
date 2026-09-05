@@ -19,6 +19,7 @@ struct WordSnakeView: View {
     @State private var extraHintsUnlocked = false
     @State private var letterHintsUnlocked = false
     @State private var extraPurgesUnlocked = false
+    @State private var extraTimeAttackHintsUnlocked = false
     @State private var isPaused = false
     @State private var showSettings = false
     /// When the live clue should drop. Frozen into `hintRemaining` while paused.
@@ -49,6 +50,8 @@ struct WordSnakeView: View {
     @State private var purgeStrobeTask: Task<Void, Never>?
     @State private var tutorialEatCoachTask: Task<Void, Never>?
     @State private var timeAttackComboLine: String?
+    /// Real Time Attack: live combo/purge banner is off until Hint is tapped.
+    @State private var timeAttackHintArmed = false
     private let letterPopTimes = LetterPopTimes()
 
     private enum TutorialPhase: Equatable {
@@ -93,8 +96,12 @@ struct WordSnakeView: View {
 
     private var tutorialBannerText: String? {
         if let visibleHint { return visibleHint }
-        if isTimeAttackTutorial, tutorialPhase == .playing {
-            return timeAttackComboLine
+        if engine.mode == .timeAttack {
+            if isTimeAttackTutorial {
+                if tutorialPhase == .playing { return timeAttackComboLine }
+            } else if timeAttackHintArmed {
+                return timeAttackComboLine
+            }
         }
         return nil
     }
@@ -167,14 +174,19 @@ struct WordSnakeView: View {
         isTutorial && tutorialShowsHUD
     }
 
+    /// Slow bloom on the starting letter while the steer coach is up (Daily S, Time Attack C, Classic head).
+    private func tutorialGuideHeadGlow(at date: Date) -> CGFloat {
+        guard tutorialPhase == .arrows else { return tutorialHeadGlow }
+        let period: TimeInterval = 2.2
+        let wave = (sin(date.timeIntervalSinceReferenceDate * 2 * .pi / period) + 1) * 0.5
+        return 0.28 + CGFloat(wave) * 0.72
+    }
+
     /// Score label is 20% smaller than the previous HUD size (0.8 × 0.8 of the body font).
     private var scoreFontSize: CGFloat {
         engine.font.pointSize * 0.64
     }
 
-    /// Generous graph-paper spacing so motion reads even on empty stretches of the map.
-    private let gridSpacing: CGFloat = 52
-    private let gridDotRadius: CGFloat = 1.15
     /// Wall-clock seconds a clue stays up. Text clues also slow the world and music.
     private let hintHold: TimeInterval = 4
     /// Simulation rate while a text clue is showing — about a fifth of cruise.
@@ -194,6 +206,93 @@ struct WordSnakeView: View {
     }
 
     var body: some View {
+        runStack
+            .background(Color.canvasBlack)
+            .animation(.easeOut(duration: 0.2), value: engine.isDead)
+            .animation(.easeOut(duration: 0.2), value: engine.hasWon)
+            .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
+            .ignoresSafeArea()
+            .statusBarHidden()
+            .persistentSystemOverlays(.hidden)
+            .onAppear { music.play() }
+            .onDisappear {
+                endHint()
+                brakeMusicTask?.cancel()
+                tutorialEatCoachTask?.cancel()
+                purgeStrobeTask?.cancel()
+                music.stop()
+            }
+            .onChange(of: isPlaying) { _, playing in
+                if playing {
+                    music.play()
+                } else if engine.isDead {
+                    enterDeathSlowdown()
+                } else {
+                    endHint()
+                    brakeMusicTask?.cancel()
+                    music.pause()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard !PreviewHost.isActive else { return }
+                if phase == .active {
+                    if engine.isDead {
+                        music.resume()
+                        music.setPlaybackRate(hintMusicRate)
+                    } else if isPlaying, !isPaused {
+                        music.resume()
+                    }
+                } else {
+                    music.pause()
+                    if isPlaying, !tutorialIntroActive {
+                        setPaused(true)
+                    }
+                }
+            }
+            .sheet(item: $pendingAd) { unlock in
+                AdUnlockSheet(
+                    unlock: unlock,
+                    onWatched: { grant(unlock) },
+                    onGoPro: {
+                        pendingAd = nil
+                        Task { @MainActor in
+                            showPaywall = true
+                        }
+                    }
+                )
+            }
+            .task {
+                guard !PreviewHost.isActive else { return }
+                await proStore.refresh()
+            }
+            .proPaywall(isPresented: $showPaywall)
+            .alert("Settings", isPresented: $showSettings) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Settings will be available in a future update.")
+            }
+            .onAppear { wireScoreTracking() }
+            .task {
+                await runTutorialCinematic()
+            }
+            .onChange(of: engine.hasWon) { _, won in
+                if won { finishRunIfNeeded(didWin: true) }
+            }
+            .onChange(of: engine.isDead) { _, dead in
+                if dead, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
+            }
+            .onChange(of: engine.isTimeUp) { _, up in
+                if up, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
+            }
+            .onChange(of: engine.displayedLetters) { _, _ in
+                refreshTimeAttackComboIfPlaying()
+            }
+            .onChange(of: engine.wordsScored) { _, _ in
+                refreshTimeAttackComboIfPlaying()
+            }
+    }
+
+    private var runStack: some View {
         ZStack {
             TimelineView(.animation(paused: isPaused)) { timeline in
                 GeometryReader { geo in
@@ -214,18 +313,38 @@ struct WordSnakeView: View {
                         if tutorialShowsGrid {
                             var dots = world
                             dots.clip(to: Path(ellipseIn: arena))
-                            drawGrid(in: dots, camera: engine.cameraOrigin, viewport: size)
+                            PlayfieldRenderer.drawGrid(
+                                in: dots,
+                                camera: engine.cameraOrigin,
+                                viewport: size,
+                                worldCenter: engine.worldCenter,
+                                worldRadius: engine.worldRadius
+                            )
                         }
-                        drawWorldBounds(in: world, arena: arena)
-                        drawFloaters(
+                        PlayfieldRenderer.drawWorldBounds(in: world, arena: arena)
+                        PlayfieldRenderer.drawFloaters(
                             in: world,
                             camera: engine.cameraOrigin,
                             viewport: size,
-                            now: timeline.date.timeIntervalSinceReferenceDate
+                            floaters: engine.floaters,
+                            fontName: engine.font.fontName,
+                            scaleForIndex: { letterPopTimes.scale(for: $0, now: timeline.date.timeIntervalSinceReferenceDate) },
+                            isVisible: { index in
+                                guard isTutorial, !tutorialRevealAllFloaters else { return true }
+                                return tutorialOnscreenFloaterOrder.prefix(tutorialRevealedFloaterCount).contains(index)
+                            }
                         )
                     }
                     if tutorialShowsSnake {
-                        draw(engine.glyphs, in: world, camera: engine.cameraOrigin, viewport: size)
+                        PlayfieldRenderer.drawGlyphs(
+                            engine.glyphs,
+                            in: world,
+                            camera: engine.cameraOrigin,
+                            viewport: size,
+                            font: engine.font,
+                            headGlow: tutorialGuideHeadGlow(at: timeline.date),
+                            headOpacity: tutorialHeadOpacity
+                        )
                     }
                     }
                     .onAppear {
@@ -265,14 +384,11 @@ struct WordSnakeView: View {
                         .frame(height: cornerHitSize)
                         .allowsHitTesting(false)
                         .accessibilityLabel("Time remaining \(timeAttackClock)")
-                } else if engine.mode == .classic {
-                    Text("\(engine.classicLettersRemaining)")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .monospacedDigit()
+                } else if engine.mode == .classic, !isTutorial || tutorialShowsSlots {
+                    classicProgressBar
                         .frame(height: cornerHitSize)
                         .allowsHitTesting(false)
-                        .accessibilityLabel("\(engine.classicLettersRemaining) letters remaining")
+                        .opacity(tutorialShowsSlots ? 1 : 0)
                 } else if tutorialShowsSlots {
                     progressBoard
                         .frame(height: cornerHitSize)
@@ -316,6 +432,8 @@ struct WordSnakeView: View {
                             .allowsHitTesting(false)
                     } else if engine.mode != .classic, !isTutorial {
                         scoreLabel
+                            .opacity(engine.isDead ? 0 : 1)
+                            .animation(.easeOut(duration: 0.35), value: engine.isDead)
                             .allowsHitTesting(false)
                     }
                     HStack(spacing: 0) {
@@ -360,108 +478,11 @@ struct WordSnakeView: View {
             }
 
             if isPaused, isPlaying {
-                PauseMenuOverlay(
-                    onResume: { setPaused(false) },
-                    onHome: { goHome() },
-                    onSettings: { showSettings = true },
-                    onExit: { exitToBackground() }
-                )
-                .zIndex(10)
+                pauseOverlay
             }
 
             if !isPlaying {
-                GameOverOverlay(
-                    epitaph: engine.epitaph,
-                    didWin: engine.hasWon,
-                    winTitle: engine.mode == .classic ? "Cleared" : "Solved",
-                    onPlayAgain: { requestNextRun() },
-                    onHome: { goHome() },
-                    onSettings: { showSettings = true }
-                )
-                .zIndex(10)
-            }
-        }
-        .background(Color.canvasBlack)
-        .animation(.easeOut(duration: 0.2), value: engine.isDead)
-        .animation(.easeOut(duration: 0.2), value: engine.hasWon)
-        .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
-        .ignoresSafeArea()
-        .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
-        .onAppear { music.play() }
-        .onDisappear {
-            endHint()
-            brakeMusicTask?.cancel()
-            tutorialEatCoachTask?.cancel()
-            purgeStrobeTask?.cancel()
-            music.stop()
-        }
-        .onChange(of: isPlaying) { _, playing in
-            if playing {
-                music.play()
-            } else {
-                endHint()
-                brakeMusicTask?.cancel()
-                music.pause()
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard !PreviewHost.isActive else { return }
-            if phase == .active {
-                if isPlaying, !isPaused {
-                    music.resume()
-                }
-            } else {
-                music.pause()
-                if isPlaying, !tutorialIntroActive {
-                    setPaused(true)
-                }
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: isPaused)
-        .sheet(item: $pendingAd) { unlock in
-            AdUnlockSheet(
-                unlock: unlock,
-                onWatched: { grant(unlock) },
-                onGoPro: {
-                    pendingAd = nil
-                    Task { @MainActor in
-                        showPaywall = true
-                    }
-                }
-            )
-        }
-        .task {
-            guard !PreviewHost.isActive else { return }
-            await proStore.refresh()
-        }
-        .proPaywall(isPresented: $showPaywall)
-        .alert("Settings", isPresented: $showSettings) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Settings will be available in a future update.")
-        }
-        .onAppear { wireScoreTracking() }
-        .task {
-            await runTutorialCinematic()
-        }
-        .onChange(of: engine.hasWon) { _, won in
-            if won { finishRunIfNeeded(didWin: true) }
-        }
-        .onChange(of: engine.isDead) { _, dead in
-            if dead { finishRunIfNeeded(didWin: false) }
-        }
-        .onChange(of: engine.isTimeUp) { _, up in
-            if up { finishRunIfNeeded(didWin: false) }
-        }
-        .onChange(of: engine.displayedLetters) { _, _ in
-            if isTimeAttackTutorial, tutorialPhase == .playing {
-                refreshTimeAttackCombo()
-            }
-        }
-        .onChange(of: engine.wordsScored) { _, _ in
-            if isTimeAttackTutorial, tutorialPhase == .playing {
-                refreshTimeAttackCombo()
+                gameOverOverlay
             }
         }
     }
@@ -520,11 +541,17 @@ struct WordSnakeView: View {
 
     private var hintButtonLit: Bool {
         if isTimeAttackTutorial { return false }
+        if !isTutorial, engine.mode == .timeAttack {
+            return hintButtonEnabled || timeAttackHintArmed
+        }
         return tutorialHUDLit || hintButtonEnabled || visibleHint != nil
     }
 
     private var hintIconOn: Bool {
         if isTimeAttackTutorial { return false }
+        if !isTutorial, engine.mode == .timeAttack {
+            return timeAttackHintArmed
+        }
         return visibleHint != nil || tutorialHUDLit
     }
 
@@ -548,11 +575,67 @@ struct WordSnakeView: View {
             .accessibilityLabel("\(engine.wordsScored.count) of \(engine.wordGoal) words")
     }
 
-    private var displayedScore: Int {
-        if engine.mode == .timeAttack {
-            return engine.hasWon ? engine.mode.winPoints : 0
+    private var classicProgressBar: some View {
+        let barWidth: CGFloat = 168
+        let progress = min(max(engine.classicCollectionProgress, 0), 1)
+        return ZStack(alignment: .leading) {
+            Rectangle()
+                .fill(.white.opacity(0.16))
+            Rectangle()
+                .fill(.white.opacity(0.86))
+                .frame(width: barWidth * progress)
         }
-        return scoreTracker.score(didWin: engine.hasWon)
+        .frame(width: barWidth, height: 8)
+        .animation(.easeOut(duration: 0.22), value: engine.classicCollectionProgress)
+        .accessibilityLabel("Classic progress")
+        .accessibilityValue("\(Int((progress * 100).rounded())) percent")
+    }
+
+    private var displayedScore: Int {
+        scoreTracker.score(didWin: engine.hasWon, mode: engine.mode)
+    }
+
+    private var continueOfferTitle: String? {
+        guard !isTutorial, !engine.hasWon else { return nil }
+        if engine.mode == .timeAttack, engine.isTimeUp {
+            return "+10 seconds"
+        }
+        if engine.mode == .classic, engine.isDead {
+            return "continue"
+        }
+        return nil
+    }
+
+    private var continueAction: (() -> Void)? {
+        guard continueOfferTitle != nil else { return nil }
+        return { requestContinue() }
+    }
+
+    private var pauseOverlay: some View {
+        PauseMenuOverlay(
+            onResume: { setPaused(false) },
+            onHome: goHome,
+            onSettings: { showSettings = true },
+            onExit: exitToBackground
+        )
+        .transition(.identity)
+        .zIndex(10)
+    }
+
+    private var gameOverOverlay: some View {
+        GameOverOverlay(
+            epitaph: engine.epitaph,
+            didWin: engine.hasWon,
+            winTitle: engine.mode == .classic ? "Cleared" : "Solved",
+            score: displayedScore,
+            continueTitle: continueOfferTitle,
+            onContinue: continueAction,
+            onPlayAgain: requestNextRun,
+            onHome: goHome,
+            onSettings: { showSettings = true },
+            onShare: shareGameOverCard
+        )
+        .zIndex(10)
     }
 
     private var pauseButton: some View {
@@ -622,6 +705,7 @@ struct WordSnakeView: View {
     private var hintButtonEnabled: Bool {
         guard isPlaying, !isPaused, !tutorialIntroActive else { return false }
         if isTimeAttackTutorial { return false }
+        if !isTutorial, engine.mode == .timeAttack { return true }
         if isTutorial {
             guard engine.mode == .dailyWord else { return false }
             return visibleHint == nil || hintIsCoach
@@ -674,6 +758,7 @@ struct WordSnakeView: View {
     }
 
     private func requestPurge() {
+        guard engine.mode != .classic else { return }
         guard isPlaying, !tutorialIntroActive, engine.canPurge else { return }
         if !isTutorial, engine.mode != .timeAttack, purgesUsedThisRun >= purgeCap {
             if !proStore.isPro, !extraPurgesUnlocked {
@@ -682,7 +767,7 @@ struct WordSnakeView: View {
             return
         }
         if engine.tryPurge() {
-            if isTimeAttackTutorial {
+            if engine.mode == .timeAttack {
                 refreshTimeAttackCombo()
             } else if isTutorial {
                 tutorialEatCoachTask?.cancel()
@@ -699,6 +784,7 @@ struct WordSnakeView: View {
     }
 
     private func requestNextRun() {
+        finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
         isPaused = false
         if !isTutorial {
@@ -708,6 +794,7 @@ struct WordSnakeView: View {
     }
 
     private func goHome() {
+        finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
         brakeMusicTask?.cancel()
         brakeMusicTask = nil
@@ -730,6 +817,8 @@ struct WordSnakeView: View {
         extraHintsUnlocked = false
         letterHintsUnlocked = false
         extraPurgesUnlocked = false
+        extraTimeAttackHintsUnlocked = false
+        timeAttackHintArmed = false
         runScoreSaved = false
         letterPopTimes.reset()
         if isTutorial {
@@ -758,6 +847,8 @@ struct WordSnakeView: View {
         } else if engine.mode == .timeAttack {
             engine.reset(to: nil, mode: .timeAttack)
             scoreTracker.reset(wordLength: 0)
+            timeAttackComboLine = nil
+            refreshTimeAttackCombo()
         } else if engine.mode == .classic {
             engine.reset(to: nil, mode: .classic)
             scoreTracker.reset(wordLength: 0)
@@ -782,8 +873,10 @@ struct WordSnakeView: View {
             guard engine.mode == .dailyWord else { return }
             scoreTracker.recordLetter(isCorrect: isCorrect)
         }
-        engine.onWordScored = { _ in
-            if isTutorial, engine.mode == .timeAttack {
+        engine.onWordScored = { word in
+            if isTutorial { return }
+            if engine.mode == .timeAttack {
+                scoreTracker.recordWord(word)
                 Task { @MainActor in
                     refreshTimeAttackCombo()
                 }
@@ -821,23 +914,40 @@ struct WordSnakeView: View {
     private func finishRunIfNeeded(didWin: Bool) {
         guard !runScoreSaved else { return }
         runScoreSaved = true
-        if isTutorial || engine.mode == .classic {
-            return
+        if isTutorial { return }
+        let finalScore = scoreTracker.score(didWin: didWin, mode: engine.mode)
+        ScoreStore.addCareerPoints(finalScore)
+        let label: String
+        switch engine.mode {
+        case .timeAttack:
+            label = engine.wordsScored.isEmpty ? "time-attack" : engine.wordsScored.joined(separator: ",")
+        case .classic:
+            label = "classic"
+        case .dailyWord:
+            label = String(engine.word)
         }
-        let finalScore: Int
-        if engine.mode == .timeAttack {
-            finalScore = didWin ? engine.mode.winPoints : 0
-            if didWin {
-                ScoreStore.addCareerPoints(engine.mode.winPoints)
-            }
-        } else {
-            finalScore = scoreTracker.score(didWin: didWin)
-            ScoreStore.addCareerPoints(finalScore)
-        }
-        let label = engine.mode == .timeAttack
-            ? (engine.wordsScored.isEmpty ? "time-attack" : engine.wordsScored.joined(separator: ","))
-            : String(engine.word)
         ScoreStore.save(word: label, score: finalScore, didWin: didWin)
+    }
+
+    /// Always the complete epitaph, even if the on-screen line is still typing.
+    private func shareGameOverCard() {
+        let epitaph = engine.epitaph
+            ?? (engine.hasWon
+                ? (engine.mode == .classic ? "Cleared" : "Solved")
+                : "Game Over")
+        var items: [Any] = []
+        if let image = GameOverShareCard.image(engine: engine, score: displayedScore, epitaph: epitaph),
+           let data = image.pngData() {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Snakespeare.png")
+            do {
+                try data.write(to: url, options: .atomic)
+                items.append(url)
+            } catch {
+                items.append(image)
+            }
+        }
+        items.append("\(displayedScore)\nart thee cunning enow to playeth snakespeare?")
+        ShareSheet.present(items: items)
     }
 
     private func togglePause() {
@@ -910,11 +1020,55 @@ struct WordSnakeView: View {
         case .extraPurges:
             extraPurgesUnlocked = true
             requestPurge()
+        case .extraTimeAttackHints:
+            extraTimeAttackHintsUnlocked = true
+            setPaused(false)
+            showHint()
+        case .extraTime:
+            resumeAfterContinue(extraTime: TierRules.timeAttackAdBonusSeconds)
+        case .classicRevive:
+            resumeAfterContinue()
         }
+    }
+
+    private func requestContinue() {
+        guard continueOfferTitle != nil else { return }
+        let unlock: AdUnlock = engine.mode == .timeAttack ? .extraTime : .classicRevive
+        if proStore.isPro {
+            grant(unlock)
+        } else {
+            presentAdUnlock(unlock)
+        }
+    }
+
+    private func resumeAfterContinue(extraTime: TimeInterval = 0) {
+        engine.continueRun(extraTime: extraTime)
+        isPaused = false
+        runScoreSaved = false
+        music.play()
+        syncMusicRate()
     }
 
     private func showHint() {
         guard isPlaying, !tutorialIntroActive else { return }
+        if !isTutorial, engine.mode == .timeAttack {
+            if !timeAttackHintArmed {
+                let freeHintsLeft = proStore.isPro
+                    || extraTimeAttackHintsUnlocked
+                    || hintsUsedThisRun < TierRules.freeTimeAttackHints
+                if !freeHintsLeft {
+                    presentAdUnlock(.extraTimeAttackHints)
+                    return
+                }
+            }
+            timeAttackHintArmed.toggle()
+            if timeAttackHintArmed {
+                hintsUsedThisRun += 1
+                scoreTracker.recordHint()
+                refreshTimeAttackCombo()
+            }
+            return
+        }
         if !isTutorial {
             guard visibleHint == nil else { return }
         }
@@ -964,6 +1118,20 @@ struct WordSnakeView: View {
         }
     }
 
+    private func enterDeathSlowdown() {
+        hintTask?.cancel()
+        hintTask = nil
+        hintDeadline = nil
+        hintRemaining = nil
+        visibleHint = nil
+        hintIsCoach = false
+        brakeMusicTask?.cancel()
+        brakeMusicTask = nil
+        engine.timeScale = hintWorldRate
+        music.setPlaybackRate(hintMusicRate)
+        music.resume()
+    }
+
     private func endHint() {
         hintTask?.cancel()
         hintTask = nil
@@ -971,7 +1139,9 @@ struct WordSnakeView: View {
         hintRemaining = nil
         visibleHint = nil
         hintIsCoach = false
-        engine.timeScale = 1
+        if !engine.isDead {
+            engine.timeScale = 1
+        }
         if isPlaying, !isPaused {
             syncMusicRate()
         }
@@ -1002,8 +1172,13 @@ struct WordSnakeView: View {
         }
     }
 
+    private func refreshTimeAttackComboIfPlaying() {
+        if isTutorial, tutorialPhase != .playing { return }
+        refreshTimeAttackCombo()
+    }
+
     private func refreshTimeAttackCombo() {
-        guard isTimeAttackTutorial else { return }
+        guard engine.mode == .timeAttack else { return }
         let line = engine.timeAttackTutorialNeedsPurge
             ? Self.tutorialTimeAttackPurgeCoach
             : engine.timeAttackTutorialHintLine
@@ -1197,152 +1372,6 @@ struct WordSnakeView: View {
         withAnimation(.easeOut(duration: 0.9)) {
             visibleHint = nil
             hintIsCoach = false
-        }
-    }
-
-    private func drawGrid(in context: GraphicsContext, camera: CGPoint, viewport: CGSize) {
-        let cx = engine.worldCenter.x
-        let cy = engine.worldCenter.y
-        let maxR = engine.worldRadius
-        let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -gridSpacing, dy: -gridSpacing)
-        let bounds = CGRect(
-            x: cx - maxR,
-            y: cy - maxR,
-            width: maxR * 2,
-            height: maxR * 2
-        ).intersection(visible)
-        guard !bounds.isNull, !bounds.isEmpty else { return }
-
-        let startX = (bounds.minX / gridSpacing).rounded(.down) * gridSpacing
-        let startY = (bounds.minY / gridSpacing).rounded(.down) * gridSpacing
-
-        var path = Path()
-        var y = startY
-        var row = Int((startY / gridSpacing).rounded(.down))
-        while y <= bounds.maxY {
-            let rowOffset = row.isMultiple(of: 2) ? 0 : gridSpacing / 2
-            var x = startX + rowOffset
-            while x <= bounds.maxX {
-                if hypot(x - cx, y - cy) <= maxR {
-                    path.addEllipse(
-                        in: CGRect(
-                            x: x - gridDotRadius,
-                            y: y - gridDotRadius,
-                            width: gridDotRadius * 2,
-                            height: gridDotRadius * 2
-                        )
-                    )
-                }
-                x += gridSpacing
-            }
-            y += gridSpacing
-            row += 1
-        }
-
-        context.fill(path, with: .color(Color(white: 0.32)))
-    }
-
-    private func drawWorldBounds(in context: GraphicsContext, arena: CGRect) {
-        let rim = Path(ellipseIn: arena)
-
-        var bloom = context
-        bloom.addFilter(.blur(radius: 18))
-        bloom.stroke(rim, with: .color(.white.opacity(0.22)), lineWidth: 22)
-
-        var glow = context
-        glow.addFilter(.blur(radius: 7))
-        glow.stroke(rim, with: .color(.white.opacity(0.4)), lineWidth: 8)
-
-        context.stroke(rim, with: .color(.white.opacity(0.18)), lineWidth: 5)
-        context.stroke(rim, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
-    }
-
-    private func drawFloaters(
-        in context: GraphicsContext,
-        camera: CGPoint,
-        viewport: CGSize,
-        now: TimeInterval
-    ) {
-        let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -80, dy: -80)
-        var resolved: [Int: GraphicsContext.ResolvedText] = [:]
-        let fontName = engine.font.fontName
-
-        for (index, floater) in engine.floaters.enumerated() {
-            guard !floater.isCollected else { continue }
-            guard visible.contains(floater.position) else { continue }
-            if isTutorial, !tutorialRevealAllFloaters {
-                let allowed = tutorialOnscreenFloaterOrder.prefix(tutorialRevealedFloaterCount)
-                guard allowed.contains(index) else { continue }
-            }
-            let sizeKey = Int(floater.fontSize.rounded())
-            let cacheKey = sizeKey &* 64 &+ Int(floater.character.asciiValue ?? 0)
-            let text: GraphicsContext.ResolvedText
-            if let cached = resolved[cacheKey] {
-                text = cached
-            } else {
-                let uiFont = UIFont(name: fontName, size: CGFloat(sizeKey)) ?? .boldSystemFont(ofSize: CGFloat(sizeKey))
-                text = context.resolve(
-                    Text(String(floater.character))
-                        .font(Font(uiFont))
-                        .foregroundStyle(.white)
-                )
-                resolved[cacheKey] = text
-            }
-
-            let pop = letterPopTimes.scale(for: index, now: now)
-            var layer = context
-            layer.opacity = Double(floater.opacity) * Double(min(1, pop * 1.4))
-            layer.translateBy(x: floater.position.x, y: floater.position.y)
-            layer.rotate(by: .radians(Double(floater.angle)))
-            if pop != 1 {
-                layer.scaleBy(x: pop, y: pop)
-            }
-            layer.draw(text, at: .zero, anchor: .center)
-        }
-    }
-
-    private func draw(
-        _ glyphs: [WordSnakeEngine.Glyph],
-        in context: GraphicsContext,
-        camera: CGPoint,
-        viewport: CGSize
-    ) {
-        let font = Font(engine.font)
-        var resolved: [Character: GraphicsContext.ResolvedText] = [:]
-        let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -80, dy: -80)
-
-        for (index, glyph) in glyphs.enumerated() where !glyph.character.isWhitespace {
-            guard visible.contains(glyph.position) else { continue }
-            let text: GraphicsContext.ResolvedText
-            if let cached = resolved[glyph.character] {
-                text = cached
-            } else {
-                text = context.resolve(
-                    Text(String(glyph.character)).font(font).foregroundStyle(.white)
-                )
-                resolved[glyph.character] = text
-            }
-
-            let introGlow = index == 0 ? tutorialHeadGlow : 0
-            let glow = max(glyph.glow, introGlow)
-            let fade = index == 0 ? tutorialHeadOpacity : 1
-
-            var layer = context
-            layer.opacity = Double(glyph.opacity) * Double(fade)
-            layer.translateBy(x: glyph.position.x, y: glyph.position.y)
-            layer.rotate(by: .radians(Double(glyph.angle)))
-            layer.scaleBy(x: glyph.scale, y: glyph.scale)
-            if glow > 0.02 {
-                var bloom = layer
-                bloom.addFilter(.blur(radius: 12))
-                bloom.opacity = Double(glow) * 0.9
-                bloom.draw(text, at: .zero, anchor: .center)
-                var halo = layer
-                halo.addFilter(.blur(radius: 5))
-                halo.opacity = Double(glow)
-                halo.draw(text, at: .zero, anchor: .center)
-            }
-            layer.draw(text, at: .zero, anchor: .center)
         }
     }
 }

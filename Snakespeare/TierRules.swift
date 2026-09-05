@@ -9,8 +9,10 @@ import Foundation
 enum TierRules {
     static let textHintsPerGame = 6
     static let freeTextHints = 3
+    static let freeTimeAttackHints = 2
     static let purgesPerGame = 6
     static let freePurges = 3
+    static let timeAttackAdBonusSeconds: TimeInterval = 10
 
     static let monthlyUSD = 1.99
     static let monthlyINR = 190

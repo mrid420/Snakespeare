@@ -25,7 +25,7 @@ struct StartScreen: View {
     @State private var showSettings = false
     @State private var showScore = false
     @State private var showModes = false
-    @State private var showTutorialModes = false
+    @State private var tutorialMenu: TutorialMenu = .closed
     @State private var careerScore = 0
     @Environment(\.scenePhase) private var scenePhase
 
@@ -78,7 +78,7 @@ struct StartScreen: View {
         let session = StartScreenSession(
             isPro: proStore.isPro,
             showModes: $showModes,
-            showTutorialModes: $showTutorialModes,
+            tutorialMenu: $tutorialMenu,
             marqueePaused: marqueePaused,
             onPlay: onPlay,
             onTutorial: onTutorial,

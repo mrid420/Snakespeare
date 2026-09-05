@@ -22,8 +22,20 @@ struct ContentView: View {
     }
 
     var body: some View {
-        Group {
-            if hasStarted {
+        ZStack {
+            if OverlayDebug.pinLossMenu {
+                Color.canvasBlack
+                    .ignoresSafeArea()
+                GameOverOverlay(
+                    epitaph: "Alas, poor snake!\nYet fortune favors those\nwho play again.",
+                    didWin: false,
+                    score: 699,
+                    onPlayAgain: {},
+                    onHome: {},
+                    onSettings: {},
+                    onShare: {}
+                )
+            } else if hasStarted {
                 WordSnakeView(mode: runMode, startingWord: runWord, isTutorial: isTutorial) {
                     hasStarted = false
                     isTutorial = false

@@ -27,7 +27,7 @@ enum GameOverCopy {
         "A worthy fall, good bard. E'en the greatest scribes did blot their pages first.",
         "Thou hast stumbled, not failed — rise, and spell anew!",
         "The tail grew short, but thy wit grows longer with each try.",
-        "Alas, poor snake! Yet fortune favors those who play again.",
+        "Alas, poor snake! Yet fortune favors those\nwho play again.",
         "This be not thine end, but merely Act One's close.",
         "Thy words did falter, but thy spirit did not.",
         "A gentle defeat, dear player, the next word calleth thy name.",
@@ -110,6 +110,12 @@ enum GameOverCopy {
         var lines: [String] = []
         var current = ""
         for character in text {
+            if character.isNewline {
+                let trimmed = current.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { lines.append(trimmed) }
+                current = ""
+                continue
+            }
             current.append(character)
             let shouldBreak: Bool
             if ".!?".contains(character) {

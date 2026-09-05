@@ -20,7 +20,7 @@ enum ScoreStore {
     private static let careerSeededKey = "snakespeare.careerScore.seeded"
     private static let maxEntries = 200
 
-    /// Running total across Daily Word and Time Attack.
+    /// Running total across Daily Word, Time Attack, and Classic.
     static var careerScore: Int {
         UserDefaults.standard.integer(forKey: careerKey)
     }

@@ -9,6 +9,9 @@ enum AdUnlock: String, Identifiable {
     case extraHints
     case letterHints
     case extraPurges
+    case extraTimeAttackHints
+    case extraTime
+    case classicRevive
 
     var id: String { rawValue }
 
@@ -17,6 +20,9 @@ enum AdUnlock: String, Identifiable {
         case .extraHints: "3 more hints"
         case .letterHints: "Letter hints"
         case .extraPurges: "3 more purges"
+        case .extraTimeAttackHints: "Another hint"
+        case .extraTime: "+10 seconds"
+        case .classicRevive: "Continue"
         }
     }
 
@@ -28,6 +34,12 @@ enum AdUnlock: String, Identifiable {
             "Watch an ad to reveal remaining letters, one per tap."
         case .extraPurges:
             "Watch an ad to unlock 3 more purges for this run."
+        case .extraTimeAttackHints:
+            "Watch an ad to unlock more Time Attack hints for this run."
+        case .extraTime:
+            "Watch an ad to add 10 seconds and keep this Time Attack going."
+        case .classicRevive:
+            "Watch an ad to resume Classic from where you fell."
         }
     }
 }
