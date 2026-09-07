@@ -6,66 +6,10 @@
 import SwiftUI
 import UIKit
 
-/// Temporary pin of the loss menu for visual tweaking. Set to `false` when asked to stop.
+/// Temporary pin of overlays for visual tweaking. Set both to `false` when asked to stop.
 enum OverlayDebug {
     static let pinLossMenu = false
-}
-
-/// Shared chrome for in-run modal menus (pause, game over).
-private struct RunOverlayCard<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.62)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-
-            VStack(spacing: 20) {
-                Text(title)
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                content
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 32)
-            .frame(maxWidth: 320)
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(.black.opacity(0.88))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(.white.opacity(0.22), lineWidth: 1)
-                    )
-            )
-            .padding(.horizontal, 32)
-        }
-        .transition(.opacity)
-    }
-}
-
-private struct RunOverlayButton: View {
-    let title: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.9))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(.white.opacity(0.45), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
+    static let pinWinMenu = false
 }
 
 struct PauseMenuOverlay: View {
@@ -81,9 +25,9 @@ struct PauseMenuOverlay: View {
                 .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 5) {
-                pauseItem("resume", action: onResume)
-                pauseItem("settings", action: onSettings)
+                pauseItem("play", action: onResume)
                 pauseItem("home", action: onHome)
+                pauseItem("settings", action: onSettings)
                 pauseItem("exit", action: onExit)
             }
             .background {
@@ -105,7 +49,7 @@ struct PauseMenuOverlay: View {
 
     private func pauseItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 34, weight: .regular))
+            .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
             .buttonStyle(.plain)
             .accessibilityLabel(title)
@@ -137,54 +81,30 @@ struct GameOverOverlay: View {
     var onSettings: () -> Void
     var onShare: () -> Void
 
-    /// Tweak these for the run score.
-    private let scoreFontSize: CGFloat = 120
-    private let scoreFontWeight: Font.Weight = .light
-    /// Extra space between digits. 0 is default; try 2…8 to open the gap.
-    private let scoreTracking: CGFloat = 0
-
     private var title: String {
         didWin ? winTitle : "Game Over"
     }
 
     var body: some View {
-        Group {
-            if didWin {
-                winCard
-            } else {
-                lossMenu
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(epitaph ?? title), score \(score)")
-    }
-
-    private var winCard: some View {
-        RunOverlayCard(title: epitaph ?? winTitle) {
-            VStack(spacing: 16) {
-                scoreText()
-                VStack(spacing: 12) {
-                    Button(action: onShare) {
-                        overlayButtonLabel("Share")
-                    }
-                    .buttonStyle(.plain)
-                    RunOverlayButton(title: "Play Again", action: onPlayAgain)
-                    RunOverlayButton(title: "Home", action: onHome)
-                    RunOverlayButton(title: "Settings", action: onSettings)
-                }
-            }
-        }
+        endMenu
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(didWin ? "Victory" : "Vanquished"), \(epitaph ?? title), score \(score)")
     }
 
     /// Same bottom-left column as the start screen: lowercase, no boxes.
-    private var lossMenu: some View {
+    private var endMenu: some View {
         ZStack {
             Color.black.opacity(0.62)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
 
             VStack(alignment: .leading, spacing: 10) {
-                GameOverScoreCopy(score: score, epitaph: epitaph ?? title, typesEpitaph: true)
+                GameOverScoreCopy(
+                    score: score,
+                    epitaph: epitaph ?? title,
+                    didWin: didWin,
+                    typesEpitaph: true
+                )
             }
             .padding(.leading, 24)
             .padding(.trailing, 32)
@@ -199,53 +119,23 @@ struct GameOverOverlay: View {
                         if let continueTitle, let onContinue {
                             lossItem(continueTitle, action: onContinue)
                         }
-                        shareItem
-                        lossItem("play again", action: onPlayAgain)
+                        lossItem("play", action: onPlayAgain)
+                        lossItem("share", action: onShare)
                         lossItem("home", action: onHome)
                         lossItem("settings", action: onSettings)
                     }
                     Spacer()
                 }
                 .padding(.leading, 24)
-                .padding(.bottom, 40 + PauseMenuOverlay.windowBottomSafeArea)
+                .padding(.bottom, 24 + PauseMenuOverlay.windowBottomSafeArea)
             }
         }
         .transition(.opacity)
     }
 
-    private func scoreText(alignment: TextAlignment = .center) -> some View {
-        Text("\(score)")
-            .font(.custom("HelveticaNeue", size: scoreFontSize).weight(scoreFontWeight))
-            .tracking(scoreTracking)
-            .foregroundStyle(.white.opacity(0.95))
-            .multilineTextAlignment(alignment)
-            .frame(maxWidth: alignment == .leading ? nil : .infinity, alignment: alignment == .leading ? .leading : .center)
-            .accessibilityLabel("Score \(score)")
-    }
-
-    private var shareItem: some View {
-        Button("share", action: onShare)
-            .font(.system(size: 34, weight: .regular))
-            .foregroundStyle(.white)
-            .buttonStyle(.plain)
-            .accessibilityLabel("share")
-    }
-
-    private func overlayButtonLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 18, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.9))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(.white.opacity(0.45), lineWidth: 1)
-            )
-    }
-
     private func lossItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 34, weight: .regular))
+            .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
             .buttonStyle(.plain)
             .accessibilityLabel(title)
@@ -282,14 +172,14 @@ struct TutorialTitleCard: View {
             VStack(spacing: 18) {
                 if showWelcome {
                     Text("Welcome, Wordsmith.")
-                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        .font(.custom("HelveticaNeue-Bold", size: 26))
                         .foregroundStyle(.white.opacity(0.95))
                         .multilineTextAlignment(.center)
                         .opacity(welcomeOpacity)
                 }
                 if showRiddle {
                     Text(riddle)
-                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .font(.custom("HelveticaNeue-Medium", size: 16))
                         .foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center)
                         .lineLimit(riddle.contains("\n") ? 2 : 1)
@@ -315,7 +205,7 @@ struct TutorialCenterPrompt: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 18, weight: .medium, design: .rounded))
+            .font(.custom("HelveticaNeue-Medium", size: 18))
             .foregroundStyle(.white.opacity(0.95))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 22)
@@ -385,7 +275,7 @@ private struct TutorialButtonCallout: View {
                 .position(center)
 
             Text(button.label)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .font(.custom("HelveticaNeue-Bold", size: 15))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)

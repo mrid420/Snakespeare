@@ -72,7 +72,7 @@ struct StartScreenGrid: View {
     }
 }
 
-/// Bottom-left play / tutorial / settings / score / go pro column.
+/// Bottom-left play / score / tutorial / settings / go pro column.
 struct StartScreenMenu: View {
     let session: StartScreenSession
 
@@ -81,8 +81,8 @@ struct StartScreenMenu: View {
             VStack(alignment: .leading, spacing: 5) {
                 if session.showModes.wrappedValue {
                     menuItem("daily") { session.onPlay(.dailyWord) }
-                    menuItem("time attack") { session.onPlay(.timeAttack) }
                     menuItem("classic") { session.onPlay(.classic) }
+                    menuItem("time attack") { session.onPlay(.timeAttack) }
                     menuItem("back") { session.showModes.wrappedValue = false }
                         .padding(.top, 8)
                 } else {
@@ -94,14 +94,14 @@ struct StartScreenMenu: View {
                             .padding(.top, 8)
                     case .howToPlay:
                         menuItem("daily") { session.onTutorial(.dailyWord) }
-                        menuItem("time attack") { session.onTutorial(.timeAttack) }
                         menuItem("classic") { session.onTutorial(.classic) }
+                        menuItem("time attack") { session.onTutorial(.timeAttack) }
                         menuItem("back") { session.tutorialMenu.wrappedValue = .kinds }
                             .padding(.top, 8)
                     case .rules:
                         menuItem("daily") { session.tutorialMenu.wrappedValue = .rulesDetail(.dailyWord) }
-                        menuItem("time attack") { session.tutorialMenu.wrappedValue = .rulesDetail(.timeAttack) }
                         menuItem("classic") { session.tutorialMenu.wrappedValue = .rulesDetail(.classic) }
+                        menuItem("time attack") { session.tutorialMenu.wrappedValue = .rulesDetail(.timeAttack) }
                         menuItem("back") { session.tutorialMenu.wrappedValue = .kinds }
                             .padding(.top, 8)
                     case .rulesDetail(let mode):
@@ -110,9 +110,9 @@ struct StartScreenMenu: View {
                             .padding(.top, 8)
                     case .closed:
                         menuItem("play") { session.showModes.wrappedValue = true }
+                        menuItem("score", action: session.onScore)
                         menuItem("tutorial") { session.tutorialMenu.wrappedValue = .kinds }
                         menuItem("settings", action: session.onSettings)
-                        menuItem("score", action: session.onScore)
                         if !session.isPro {
                             menuItem("go pro", action: session.onGoPro)
                         }
@@ -128,7 +128,7 @@ struct StartScreenMenu: View {
 
     private func menuItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 34, weight: .regular))
+            .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
             .buttonStyle(.plain)
             .accessibilityLabel(title)
@@ -136,8 +136,7 @@ struct StartScreenMenu: View {
 
     private func rulesCopy(for mode: GameMode) -> some View {
         ScrollView(showsIndicators: false) {
-            Text(Self.rulesText(for: mode))
-                .font(.custom("HelveticaNeue", size: 26))
+            rulesBody(for: mode)
                 .foregroundStyle(.white.opacity(0.92))
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,20 +146,48 @@ struct StartScreenMenu: View {
         .accessibilityLabel(Self.rulesText(for: mode))
     }
 
+    private func rulesBody(for mode: GameMode) -> Text {
+        switch mode {
+        case .dailyWord:
+            Self.dailyRulesText()
+        case .timeAttack, .classic:
+            Text(Self.rulesText(for: mode))
+                .font(Self.rulesRegular)
+        }
+    }
+
+    private static let rulesRegular = Font.custom("HelveticaNeue", size: 26)
+    private static let rulesBold = Font.custom("HelveticaNeue-Bold", size: 26)
+
+    private static func dailyRulesText() -> Text {
+        Text("One word, once a day").font(rulesBold)
+            + Text(".\nEat the letters to spell it.\nOnly your first real attempt counts.\n\nScore:\n").font(rulesRegular)
+            + Text("+10").font(rulesBold)
+            + Text(" per correct letter, ").font(rulesRegular)
+            + Text("±3").font(rulesBold)
+            + Text(" for ").font(rulesRegular)
+            + Text("3-in-a-row").font(rulesBold)
+            + Text(" streaks\n\n").font(rulesRegular)
+            + Text("-3").font(rulesBold)
+            + Text(" per hint or purge\n\n").font(rulesRegular)
+            + Text("Clean win (No hints, No purges)").font(rulesBold)
+            + Text(": bonus of half your word's score").font(rulesRegular)
+    }
+
     private static func rulesText(for mode: GameMode) -> String {
         switch mode {
         case .dailyWord:
             """
-            One word, once a day. Eat the right letters in order to spell it, only your first real attempt of the day counts.
+            One word, once a day.
+            Eat the letters to spell it.
+            Only your first real attempt counts.
 
-            Scoring:
+            Score:
+            +10 per correct letter, ±3 for 3-in-a-row streaks
 
-            +10 for each correct letter
-            3 correct letters in a row: +3 bonus
-            3 wrong letters in a row: −3 penalty
-            Each hint: −3
-            Each purge: −3
-            Clean win (no hints, no purges): bonus of half your word's base score
+            -3 per hint or purge
+
+            Clean win (No hints, No purges): bonus of half your word's score
             """
         case .timeAttack:
             """

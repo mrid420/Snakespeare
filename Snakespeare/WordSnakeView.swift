@@ -52,6 +52,9 @@ struct WordSnakeView: View {
     @State private var timeAttackComboLine: String?
     /// Real Time Attack: live combo/purge banner is off until Hint is tapped.
     @State private var timeAttackHintArmed = false
+    /// 0 at rest (half opacity), 1 while a correct Daily pickup is lighting the score.
+    @State private var scorePulse: CGFloat = 0
+    @State private var scorePulseTask: Task<Void, Never>?
     private let letterPopTimes = LetterPopTimes()
 
     private enum TutorialPhase: Equatable {
@@ -96,12 +99,8 @@ struct WordSnakeView: View {
 
     private var tutorialBannerText: String? {
         if let visibleHint { return visibleHint }
-        if engine.mode == .timeAttack {
-            if isTimeAttackTutorial {
-                if tutorialPhase == .playing { return timeAttackComboLine }
-            } else if timeAttackHintArmed {
-                return timeAttackComboLine
-            }
+        if engine.mode == .timeAttack, timeAttackHintArmed {
+            return timeAttackComboLine
         }
         return nil
     }
@@ -220,6 +219,7 @@ struct WordSnakeView: View {
                 brakeMusicTask?.cancel()
                 tutorialEatCoachTask?.cancel()
                 purgeStrobeTask?.cancel()
+                scorePulseTask?.cancel()
                 music.stop()
             }
             .onChange(of: isPlaying) { _, playing in
@@ -227,6 +227,12 @@ struct WordSnakeView: View {
                     music.play()
                 } else if engine.isDead {
                     enterDeathSlowdown()
+                } else if engine.hasWon {
+                    endHint()
+                    brakeMusicTask?.cancel()
+                    engine.timeScale = 1
+                    music.setPlaybackRate(1)
+                    music.resume()
                 } else {
                     endHint()
                     brakeMusicTask?.cancel()
@@ -335,6 +341,14 @@ struct WordSnakeView: View {
                             }
                         )
                     }
+                    if engine.hasWon {
+                        PlayfieldRenderer.drawFireworks(
+                            engine.fireworkCubes,
+                            in: world,
+                            camera: engine.cameraOrigin,
+                            viewport: size
+                        )
+                    }
                     if tutorialShowsSnake {
                         PlayfieldRenderer.drawGlyphs(
                             engine.glyphs,
@@ -376,35 +390,29 @@ struct WordSnakeView: View {
             .allowsHitTesting(true)
 
             VStack {
-                if engine.mode == .timeAttack {
-                    Text(timeAttackClock)
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(engine.timeRemainingSeconds <= 10 ? 0.95 : 0.85))
-                        .monospacedDigit()
-                        .frame(height: cornerHitSize)
-                        .allowsHitTesting(false)
-                        .accessibilityLabel("Time remaining \(timeAttackClock)")
-                } else if engine.mode == .classic, !isTutorial || tutorialShowsSlots {
-                    classicProgressBar
-                        .frame(height: cornerHitSize)
-                        .allowsHitTesting(false)
-                        .opacity(tutorialShowsSlots ? 1 : 0)
-                } else if tutorialShowsSlots {
-                    progressBoard
-                        .frame(height: cornerHitSize)
-                        .allowsHitTesting(false)
-                        .opacity(tutorialShowsSlots ? 1 : 0)
+                if !engine.hasWon {
+                    if engine.mode == .classic, !isTutorial || tutorialShowsSlots {
+                        classicProgressBar
+                            .frame(height: cornerHitSize)
+                            .allowsHitTesting(false)
+                            .opacity(tutorialShowsSlots ? 1 : 0)
+                    } else if engine.mode != .timeAttack, tutorialShowsSlots {
+                        progressBoard
+                            .frame(height: cornerHitSize)
+                            .allowsHitTesting(false)
+                            .opacity(tutorialShowsSlots ? 1 : 0)
+                    }
                 }
                 if let tutorialBannerText {
                     Text(tutorialBannerText)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .font(.custom("HelveticaNeue-Medium", size: 13))
                         .foregroundStyle(.white.opacity(0.9))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
-                                .fill(.black.opacity(0.62))
+                                .fill(Color.black)
                         )
                         .padding(.horizontal, 20)
                         .allowsHitTesting(false)
@@ -422,15 +430,23 @@ struct WordSnakeView: View {
                 HStack(spacing: 0) {
                     pauseButton
                     Spacer(minLength: 0)
+                    if engine.mode == .timeAttack, !engine.hasWon {
+                        TimelineView(.animation(paused: isPaused || tutorialHoldsWorld)) { _ in
+                            timeAttackTimeBar
+                        }
+                        .frame(height: cornerHitSize)
+                        .allowsHitTesting(false)
+                    }
+                    Spacer(minLength: 0)
                     hintButton
                 }
                 Spacer()
                     .allowsHitTesting(false)
                 ZStack {
                     if engine.mode == .timeAttack {
-                        timeAttackProgress
+                        timeAttackWordBar
                             .allowsHitTesting(false)
-                    } else if engine.mode != .classic, !isTutorial {
+                    } else if engine.mode != .classic {
                         scoreLabel
                             .opacity(engine.isDead ? 0 : 1)
                             .animation(.easeOut(duration: 0.35), value: engine.isDead)
@@ -446,8 +462,8 @@ struct WordSnakeView: View {
             .padding(.horizontal, cornerInset)
             .padding(.top, cornerTop)
             .padding(.bottom, cornerBottom)
-            .opacity(tutorialShowsHUD ? 1 : 0)
-            .scaleEffect(tutorialShowsHUD ? 1 : 0.86)
+            .opacity(tutorialShowsHUD && !engine.hasWon ? 1 : 0)
+            .scaleEffect(tutorialShowsHUD && !engine.hasWon ? 1 : 0.86)
             .animation(.easeOut(duration: 0.5), value: tutorialShowsHUD)
             .allowsHitTesting(tutorialShowsHUD)
 
@@ -493,7 +509,7 @@ struct WordSnakeView: View {
             ForEach(Array(engine.displayedLetters.enumerated()), id: \.offset) { index, character in
                 let isFound = engine.mode == .timeAttack || engine.revealedSlots.contains(index)
                 Text(isFound ? String(character) : " ")
-                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    .font(.custom("HelveticaNeue-Bold", size: 15))
                     .foregroundStyle(.white.opacity(isFound ? 0.95 : 0.3))
                     .frame(width: 20, height: 26)
                     .background(
@@ -540,55 +556,89 @@ struct WordSnakeView: View {
     }
 
     private var hintButtonLit: Bool {
-        if isTimeAttackTutorial { return false }
-        if !isTutorial, engine.mode == .timeAttack {
+        if engine.mode == .timeAttack {
             return hintButtonEnabled || timeAttackHintArmed
         }
-        return tutorialHUDLit || hintButtonEnabled || visibleHint != nil
+        if engine.mode == .classic { return false }
+        return hintButtonEnabled || (visibleHint != nil && !hintIsCoach)
     }
 
     private var hintIconOn: Bool {
-        if isTimeAttackTutorial { return false }
-        if !isTutorial, engine.mode == .timeAttack {
+        if engine.mode == .timeAttack {
             return timeAttackHintArmed
         }
-        return visibleHint != nil || tutorialHUDLit
+        if engine.mode == .classic { return false }
+        return visibleHint != nil && !hintIsCoach
     }
 
     private var scoreLabel: some View {
-        Text("\(displayedScore)")
-            .font(Font(engine.font.withSize(scoreFontSize)))
-            .foregroundStyle(.white)
+        let type = Text("\(displayedScore)")
+            .font(.custom("HelveticaNeue-Bold", size: scoreFontSize))
             .monospacedDigit()
             .contentTransition(.numericText())
-            .animation(.easeOut(duration: 0.2), value: displayedScore)
-            .accessibilityLabel("Score \(displayedScore)")
+        return ZStack {
+            type
+                .foregroundStyle(.white)
+                .blur(radius: 12)
+                .opacity(scorePulse * 0.55)
+            type
+                .foregroundStyle(.white)
+                .blur(radius: 5)
+                .opacity(scorePulse * 0.85)
+            type
+                .foregroundStyle(.white)
+                .opacity(0.5 + 0.5 * scorePulse)
+        }
+        .animation(.easeOut(duration: 0.2), value: displayedScore)
+        .accessibilityLabel("Score \(displayedScore)")
     }
 
-    private var timeAttackProgress: some View {
-        Text("\(engine.wordsScored.count)/\(engine.wordGoal)")
-            .font(Font(engine.font.withSize(scoreFontSize)))
-            .foregroundStyle(.white)
-            .monospacedDigit()
-            .contentTransition(.numericText())
-            .animation(.easeOut(duration: 0.2), value: engine.wordsScored.count)
-            .accessibilityLabel("\(engine.wordsScored.count) of \(engine.wordGoal) words")
+    private var timeAttackTimeBar: some View {
+        hudBar(fill: min(max(engine.timeRemainingProgress, 0), 1))
+            .accessibilityLabel("Time remaining \(timeAttackClock)")
+    }
+
+    private var timeAttackWordBar: some View {
+        let filled = min(engine.wordsScored.count, engine.wordGoal)
+        let slots = max(engine.wordGoal, 1)
+        let gap: CGFloat = 2
+        let slotWidth = (Self.hudBarWidth - gap * CGFloat(slots - 1)) / CGFloat(slots)
+        return HStack(spacing: gap) {
+            ForEach(0..<slots, id: \.self) { index in
+                ZStack {
+                    Rectangle()
+                        .fill(.white.opacity(0.16))
+                    Rectangle()
+                        .fill(.white.opacity(0.86))
+                        .opacity(index < filled ? 1 : 0)
+                }
+                .frame(width: slotWidth, height: Self.hudBarHeight)
+            }
+        }
+        .frame(width: Self.hudBarWidth, height: Self.hudBarHeight)
+        .animation(.easeOut(duration: 0.22), value: filled)
+        .accessibilityLabel("\(filled) of \(slots) words")
     }
 
     private var classicProgressBar: some View {
-        let barWidth: CGFloat = 168
-        let progress = min(max(engine.classicCollectionProgress, 0), 1)
-        return ZStack(alignment: .leading) {
+        hudBar(fill: min(max(engine.classicCollectionProgress, 0), 1))
+            .animation(.easeOut(duration: 0.22), value: engine.classicCollectionProgress)
+            .accessibilityLabel("Classic progress")
+            .accessibilityValue("\(Int((min(max(engine.classicCollectionProgress, 0), 1) * 100).rounded())) percent")
+    }
+
+    private static let hudBarWidth: CGFloat = 168
+    private static let hudBarHeight: CGFloat = 8
+
+    private func hudBar(fill: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
             Rectangle()
                 .fill(.white.opacity(0.16))
             Rectangle()
                 .fill(.white.opacity(0.86))
-                .frame(width: barWidth * progress)
+                .frame(width: Self.hudBarWidth * fill)
         }
-        .frame(width: barWidth, height: 8)
-        .animation(.easeOut(duration: 0.22), value: engine.classicCollectionProgress)
-        .accessibilityLabel("Classic progress")
-        .accessibilityValue("\(Int((progress * 100).rounded())) percent")
+        .frame(width: Self.hudBarWidth, height: Self.hudBarHeight)
     }
 
     private var displayedScore: Int {
@@ -704,13 +754,11 @@ struct WordSnakeView: View {
 
     private var hintButtonEnabled: Bool {
         guard isPlaying, !isPaused, !tutorialIntroActive else { return false }
-        if isTimeAttackTutorial { return false }
-        if !isTutorial, engine.mode == .timeAttack { return true }
+        if engine.mode == .classic { return false }
+        if engine.mode == .timeAttack { return true }
         if isTutorial {
-            guard engine.mode == .dailyWord else { return false }
             return visibleHint == nil || hintIsCoach
         }
-        guard engine.mode == .dailyWord else { return false }
         guard visibleHint == nil else { return false }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
@@ -820,6 +868,9 @@ struct WordSnakeView: View {
         extraTimeAttackHintsUnlocked = false
         timeAttackHintArmed = false
         runScoreSaved = false
+        scorePulseTask?.cancel()
+        scorePulseTask = nil
+        scorePulse = 0
         letterPopTimes.reset()
         if isTutorial {
             switch engine.mode {
@@ -856,6 +907,11 @@ struct WordSnakeView: View {
             engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
             scoreTracker.reset(wordLength: engine.word.count)
         }
+        if OverlayDebug.pinWinMenu {
+            engine.reset(to: Array("snakespeare"), mode: .dailyWord)
+            engine.pinVictoryParadeForPreview()
+            scoreTracker.reset(wordLength: engine.word.count)
+        }
         wireScoreTracking()
         music.play()
     }
@@ -872,6 +928,11 @@ struct WordSnakeView: View {
             }
             guard engine.mode == .dailyWord else { return }
             scoreTracker.recordLetter(isCorrect: isCorrect)
+            if isCorrect {
+                Task { @MainActor in
+                    pulseScoreHighlight()
+                }
+            }
         }
         engine.onWordScored = { word in
             if isTutorial { return }
@@ -904,14 +965,18 @@ struct WordSnakeView: View {
                     hintIsCoach = false
                 }
             }
+            scoreTracker.recordLetter(isCorrect: true)
+            pulseScoreHighlight()
             return
         }
+        scoreTracker.recordLetter(isCorrect: false)
         tutorialEatCoachTask?.cancel()
         showTutorialCoach(Self.tutorialPurgeCoach)
         strobePurgeButton()
     }
 
     private func finishRunIfNeeded(didWin: Bool) {
+        guard !OverlayDebug.pinWinMenu else { return }
         guard !runScoreSaved else { return }
         runScoreSaved = true
         if isTutorial { return }
@@ -935,19 +1000,8 @@ struct WordSnakeView: View {
             ?? (engine.hasWon
                 ? (engine.mode == .classic ? "Cleared" : "Solved")
                 : "Game Over")
-        var items: [Any] = []
-        if let image = GameOverShareCard.image(engine: engine, score: displayedScore, epitaph: epitaph),
-           let data = image.pngData() {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Snakespeare.png")
-            do {
-                try data.write(to: url, options: .atomic)
-                items.append(url)
-            } catch {
-                items.append(image)
-            }
-        }
-        items.append("\(displayedScore)\nart thee cunning enow to playeth snakespeare?")
-        ShareSheet.present(items: items)
+        let image = GameOverShareCard.image(engine: engine, score: displayedScore, epitaph: epitaph)
+        ShareSheet.presentRun(score: displayedScore, image: image)
     }
 
     private func togglePause() {
@@ -1051,8 +1105,8 @@ struct WordSnakeView: View {
 
     private func showHint() {
         guard isPlaying, !tutorialIntroActive else { return }
-        if !isTutorial, engine.mode == .timeAttack {
-            if !timeAttackHintArmed {
+        if engine.mode == .timeAttack {
+            if !timeAttackHintArmed, !isTutorial {
                 let freeHintsLeft = proStore.isPro
                     || extraTimeAttackHintsUnlocked
                     || hintsUsedThisRun < TierRules.freeTimeAttackHints
@@ -1063,8 +1117,10 @@ struct WordSnakeView: View {
             }
             timeAttackHintArmed.toggle()
             if timeAttackHintArmed {
-                hintsUsedThisRun += 1
-                scoreTracker.recordHint()
+                if !isTutorial {
+                    hintsUsedThisRun += 1
+                    scoreTracker.recordHint()
+                }
                 refreshTimeAttackCombo()
             }
             return
@@ -1074,7 +1130,7 @@ struct WordSnakeView: View {
         }
 
         if isTutorial {
-            if engine.mode == .timeAttack { return }
+            guard engine.mode == .dailyWord else { return }
             showTutorialHint()
             return
         }
@@ -1287,6 +1343,20 @@ struct WordSnakeView: View {
             let da = hypot(a.x - center.x, a.y - center.y)
             let db = hypot(b.x - center.x, b.y - center.y)
             return da < db
+        }
+    }
+
+    private func pulseScoreHighlight() {
+        scorePulseTask?.cancel()
+        withAnimation(.easeOut(duration: 0.12)) {
+            scorePulse = 1
+        }
+        scorePulseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.55)) {
+                scorePulse = 0
+            }
         }
     }
 

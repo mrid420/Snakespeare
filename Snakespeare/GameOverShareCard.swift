@@ -18,6 +18,7 @@ struct GameOverShareCard: View {
     var font: UIFont
     var score: Int
     var epitaph: String
+    var didWin: Bool = false
 
     private var scale: CGFloat {
         PlayfieldRenderer.sharePixelSize.width / max(crop.width, 1)
@@ -69,6 +70,7 @@ struct GameOverShareCard: View {
             GameOverScoreCopy(
                 score: score,
                 epitaph: epitaph,
+                didWin: didWin,
                 scale: scale * Self.shareCopyScale,
                 typesEpitaph: false
             )
@@ -102,8 +104,39 @@ struct GameOverShareCard: View {
             glyphs: engine.glyphs,
             font: engine.font,
             score: score,
-            epitaph: epitaph
+            epitaph: epitaph,
+            didWin: engine.hasWon
         )
+        return render(card)
+    }
+
+    /// Score copy on the dark field, for share when there is no live playfield.
+    @MainActor
+    static func image(score: Int, epitaph: String, didWin: Bool = false) -> UIImage? {
+        let size = PlayfieldRenderer.sharePixelSize
+        let scale = size.width / 390
+        let card = ZStack {
+            Color.canvasBlack
+            Color.black.opacity(0.62)
+            GameOverScoreCopy(
+                score: score,
+                epitaph: epitaph,
+                didWin: didWin,
+                scale: scale * shareCopyScale,
+                typesEpitaph: false
+            )
+            .padding(.leading, 24 * scale)
+            .padding(.trailing, 32 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .offset(y: -40 * scale)
+        }
+        .frame(width: size.width, height: size.height)
+        .preferredColorScheme(.dark)
+        return render(card)
+    }
+
+    @MainActor
+    private static func render<Card: View>(_ card: Card) -> UIImage? {
         let renderer = ImageRenderer(content: card)
         renderer.scale = 1
         renderer.isOpaque = true
@@ -118,13 +151,27 @@ struct GameOverShareCard: View {
 struct GameOverScoreCopy: View {
     var score: Int
     var epitaph: String
+    var didWin: Bool = false
     var scale: CGFloat = 1
     var typesEpitaph: Bool = false
 
+    /// Point sizes before `scale` (share cards multiply). Tweak these.
+    static let victoryFontSize: CGFloat = 70
+    static let vanquishedFontSize: CGFloat = 55
+    static let scoreFontSize: CGFloat = 120
+    static let epitaphFontSize: CGFloat = 24
+
     @State private var revealedCount = 0
 
-    private var scoreFontSize: CGFloat { 120 * scale }
-    private var epitaphFontSize: CGFloat { 24 * scale }
+    private var banner: String { didWin ? "Victory!" : "Vanquished." }
+
+    /// Win banner holds the slot so score and epitaph sit in the same place on a loss.
+    private var victorySize: CGFloat { Self.victoryFontSize * scale }
+    private var bannerSize: CGFloat {
+        (didWin ? Self.victoryFontSize : Self.vanquishedFontSize) * scale
+    }
+    private var scoreSize: CGFloat { Self.scoreFontSize * scale }
+    private var epitaphSize: CGFloat { Self.epitaphFontSize * scale }
 
     private var visibleEpitaph: String {
         guard typesEpitaph else { return epitaph }
@@ -133,18 +180,14 @@ struct GameOverScoreCopy: View {
 
     var body: some View {
         let copy = VStack(alignment: .leading, spacing: 10 * scale) {
+            bannerSlot
             HaloedText(
                 text: "\(score)",
-                font: .custom("HelveticaNeue", size: scoreFontSize).weight(.light),
+                font: .custom("HelveticaNeue-Light", size: scoreSize),
                 uiFont: scoreUIFont,
                 scale: scale
             )
-            HaloedText(
-                text: visibleEpitaph,
-                font: .system(size: epitaphFontSize, weight: .regular, design: .rounded),
-                uiFont: epitaphUIFont,
-                scale: scale
-            )
+            epitaphSlot
         }
         if typesEpitaph {
             copy.task(id: epitaph) {
@@ -162,15 +205,69 @@ struct GameOverScoreCopy: View {
         }
     }
 
+    private var bannerSlot: some View {
+        ZStack(alignment: .bottomLeading) {
+            HaloedText(
+                text: "Victory!",
+                font: .custom("HelveticaNeue-Bold", size: victorySize),
+                uiFont: victoryUIFont,
+                scale: scale
+            )
+            .hidden()
+            .accessibilityHidden(true)
+            HaloedText(
+                text: banner,
+                font: .custom("HelveticaNeue-Bold", size: bannerSize),
+                uiFont: bannerUIFont,
+                scale: scale
+            )
+        }
+    }
+
+    /// Full epitaph holds the height from the first frame; typed text draws on top.
+    @ViewBuilder
+    private var epitaphSlot: some View {
+        let drawn = HaloedText(
+            text: visibleEpitaph,
+            font: .custom("HelveticaNeue-Bold", size: epitaphSize),
+            uiFont: epitaphUIFont,
+            scale: scale
+        )
+        if typesEpitaph {
+            ZStack(alignment: .topLeading) {
+                HaloedText(
+                    text: epitaph,
+                    font: .custom("HelveticaNeue-Bold", size: epitaphSize),
+                    uiFont: epitaphUIFont,
+                    scale: scale
+                )
+                .hidden()
+                .accessibilityHidden(true)
+                drawn
+            }
+        } else {
+            drawn
+        }
+    }
+
+    private var victoryUIFont: UIFont {
+        UIFont(name: "HelveticaNeue-Bold", size: victorySize)
+            ?? .systemFont(ofSize: victorySize, weight: .bold)
+    }
+
+    private var bannerUIFont: UIFont {
+        UIFont(name: "HelveticaNeue-Bold", size: bannerSize)
+            ?? .systemFont(ofSize: bannerSize, weight: .bold)
+    }
+
     private var scoreUIFont: UIFont {
-        UIFont(name: "HelveticaNeue-Light", size: scoreFontSize)
-            ?? .systemFont(ofSize: scoreFontSize, weight: .light)
+        UIFont(name: "HelveticaNeue-Light", size: scoreSize)
+            ?? .systemFont(ofSize: scoreSize, weight: .light)
     }
 
     private var epitaphUIFont: UIFont {
-        let base = UIFont.systemFont(ofSize: epitaphFontSize, weight: .regular)
-        guard let rounded = base.fontDescriptor.withDesign(.rounded) else { return base }
-        return UIFont(descriptor: rounded, size: epitaphFontSize)
+        UIFont(name: "HelveticaNeue-Bold", size: epitaphSize)
+            ?? .systemFont(ofSize: epitaphSize, weight: .bold)
     }
 }
 
@@ -231,6 +328,21 @@ enum GlyphInk {
 }
 
 enum ShareSheet {
+    static func presentRun(score: Int, image: UIImage?) {
+        var items: [Any] = []
+        if let image, let data = image.pngData() {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Snakespeare.png")
+            do {
+                try data.write(to: url, options: .atomic)
+                items.append(url)
+            } catch {
+                items.append(image)
+            }
+        }
+        items.append("\(score)\nart thee cunning enow to playeth snakespeare?")
+        present(items: items)
+    }
+
     static func present(items: [Any]) {
         guard let root = keyWindow?.rootViewController else { return }
         var top = root

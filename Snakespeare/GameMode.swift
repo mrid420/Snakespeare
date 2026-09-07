@@ -7,8 +7,8 @@ import Foundation
 
 enum GameMode: String, Equatable {
     case dailyWord
-    case timeAttack
     case classic
+    case timeAttack
 
     /// Wall-clock length of a Time Attack run. Daily Word and Classic have no timer.
     var runDuration: TimeInterval? {

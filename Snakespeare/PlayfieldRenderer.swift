@@ -163,6 +163,41 @@ enum PlayfieldRenderer {
         }
     }
 
+    static func drawFireworks(
+        _ cubes: [WordSnakeEngine.FireworkCube],
+        in context: GraphicsContext,
+        camera: CGPoint,
+        viewport: CGSize
+    ) {
+        guard !cubes.isEmpty else { return }
+        let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -24, dy: -24)
+        var resolved: [String: GraphicsContext.ResolvedText] = [:]
+        for cube in cubes {
+            guard visible.contains(cube.position) else { continue }
+            let t = min(max(cube.age / max(cube.life, 0.001), 0), 1)
+            let fade = 1 - t * t
+            let sizeKey = Int(cube.size.rounded())
+            let cacheKey = "\(cube.character)-\(sizeKey)"
+            let text: GraphicsContext.ResolvedText
+            if let cached = resolved[cacheKey] {
+                text = cached
+            } else {
+                let drawn = context.resolve(
+                    Text(String(cube.character))
+                        .font(.custom("HelveticaNeue", size: cube.size))
+                        .foregroundStyle(.white)
+                )
+                resolved[cacheKey] = drawn
+                text = drawn
+            }
+            var layer = context
+            layer.opacity = Double(fade)
+            layer.translateBy(x: cube.position.x, y: cube.position.y)
+            layer.rotate(by: .radians(Double(cube.angle)))
+            layer.draw(text, at: .zero, anchor: .center)
+        }
+    }
+
     /// 4:5 window centered on the live camera, in world points.
     static func shareCrop(viewport: CGSize) -> CGSize {
         let fallback = CGSize(width: 390, height: 844)

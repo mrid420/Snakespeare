@@ -23,7 +23,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if OverlayDebug.pinLossMenu {
+            if OverlayDebug.pinWinMenu {
+                WordSnakeView(mode: .dailyWord, startingWord: Array("snakespeare")) {}
+            } else if OverlayDebug.pinLossMenu {
                 Color.canvasBlack
                     .ignoresSafeArea()
                 GameOverOverlay(
@@ -55,6 +57,7 @@ struct ContentView: View {
         }
         .environment(proStore)
         .environment(daily)
+        .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)
     }
 

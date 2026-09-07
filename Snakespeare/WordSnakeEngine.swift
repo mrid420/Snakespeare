@@ -26,6 +26,18 @@ final class WordSnakeEngine {
         let glow: CGFloat
     }
 
+    /// Win-screen burst glyphs. Each path is one letter from the snake's word.
+    struct FireworkCube {
+        var character: Character
+        var position: CGPoint
+        var velocity: CGPoint
+        var angle: CGFloat
+        var spin: CGFloat
+        var size: CGFloat
+        var age: CGFloat
+        var life: CGFloat
+    }
+
     /// Where a letter stands relative to the word. Re-read every frame, since the chain keeps shuffling.
     enum LetterMatch {
         /// Sitting in its true slot, with every letter ahead of it collected.
@@ -106,6 +118,8 @@ final class WordSnakeEngine {
         var seenByCamera: Bool = false
         /// Classic: eaten letters stay in the array so physics indexes never go stale.
         var isCollected: Bool = false
+        /// Win beat: this letter is flying toward the nearest screen edge.
+        var isEjecting: Bool = false
     }
 
     // MARK: Tuning
@@ -271,6 +285,11 @@ final class WordSnakeEngine {
     var wordGoal: Int { mode.wordGoal }
     /// Whole seconds left; ticks only when the displayed second changes.
     private(set) var timeRemainingSeconds: Int = 0
+    /// 1 at the start of Time Attack, 0 when the clock is empty.
+    var timeRemainingProgress: CGFloat {
+        guard mode == .timeAttack, timeAttackDuration > 0 else { return 1 }
+        return CGFloat(max(timeAttackDuration - timeAttackElapsed, 0) / timeAttackDuration)
+    }
     private(set) var isTimeUp = false
     /// Live chain letters, head first, for the Time Attack progress strip.
     private(set) var chainLetters: [Character] = []
@@ -348,6 +367,20 @@ final class WordSnakeEngine {
     /// Slots of `word` a collected letter has claimed, whether or not it has reached its place yet.
     private(set) var revealedSlots: Set<Int> = []
     private(set) var hasWon = false
+    /// Daily / Time Attack: the chain keeps slithering on a looping S after the win overlay is up.
+    @ObservationIgnored
+    private var victoryParadeActive = false
+    /// Drag heading for the win beat, before the S-weave is added.
+    @ObservationIgnored
+    private var victoryBaseHeading: CGFloat = 0
+    @ObservationIgnored
+    private var victoryTravel: CGFloat = 0
+    @ObservationIgnored
+    private(set) var fireworkCubes: [FireworkCube] = []
+    @ObservationIgnored
+    private var nextFireworkAt: TimeInterval = 0
+    @ObservationIgnored
+    private var fireworkLetterIndex = 0
     /// True while a settled incorrect letter can be spat. Drives the purge button.
     private(set) var canPurge = false
     /// Index of the swell currently travelling from mid-chain toward the tail.
@@ -357,7 +390,7 @@ final class WordSnakeEngine {
     @ObservationIgnored
     private var pendingTimeAttackPurge = false
 
-    /// Multiplier on simulation time. Drops while a hint is on screen so the run crawls.
+    /// Simulation rate while a hint is showing, and during the Daily / Time Attack win parade.
     @ObservationIgnored
     var timeScale: CGFloat = 1
 
@@ -378,6 +411,8 @@ final class WordSnakeEngine {
     private var timeAttackIntendedLetters: [Character] = []
     /// Mix prefixes last stamped for Time Attack (chain seed and optional new-start).
     private var lastMixPrefixes: [[Character]] = []
+    /// Per-frame clock; ignored so the HUD can read it without rebuilding the playfield.
+    @ObservationIgnored
     private var timeAttackElapsed: TimeInterval = 0
     private var timeAttackDuration: TimeInterval = 60
     /// Letters from the head already locked into scored words. They stay on the chain.
@@ -713,9 +748,11 @@ final class WordSnakeEngine {
             canBrake = false
             boostUntil = 0
             brakeUntil = 0
-            epitaph = copiedEveryRemainingLetter
-                ? GameOverCopy.copiedWinLine()
-                : GameOverCopy.winLine()
+            setVictoryCopy(
+                copiedEveryRemainingLetter
+                    ? GameOverCopy.copiedWinLine()
+                    : GameOverCopy.winLine()
+            )
             WordBank.shared.recordWin(for: word)
         }
     }
@@ -769,7 +806,7 @@ final class WordSnakeEngine {
     /// Re-measures how much trail the chain needs once it has grown. This is the length at rest;
     /// the spacing actually drawn is redone every frame by `spaceLetters()`.
     private func rebuildBody() {
-        bodyLength = body.reduce(0) { $0 + $1.width + tracking }
+        bodyLength = body.reduce(0) { $0 + $1.width + tracking } * liveGlyphScale
     }
 
     /// How big a letter is being drawn: the swell of a swallow squeezing past, the growth of a
@@ -780,7 +817,13 @@ final class WordSnakeEngine {
         let purge = sin(.pi * letter.purgePulse)
         let celebrate = sin(.pi * letter.wordGlow)
         let swell = 1 + swallowBulge * max(swallow, purge, celebrate * 0.55)
-        return swell * Self.easeOut(letter.emergence)
+        return swell * Self.easeOut(letter.emergence) * liveGlyphScale
+    }
+
+    /// Larger letters only while the win parade is running. Play size stays 48pt.
+    private let victoryGlyphBoost: CGFloat = 1.55
+    private var liveGlyphScale: CGFloat {
+        victoryParadeActive ? victoryGlyphBoost : 1
     }
 
     /// Spaces the chain by how big each letter is being drawn this instant, so the clear run between
@@ -1261,12 +1304,49 @@ final class WordSnakeEngine {
         let isFirstLayout = viewportSize == .zero
         if size != viewportSize {
             viewportSize = size
-            updateCamera()
+            if !victoryParadeActive {
+                updateCamera()
+            }
         }
 
         if isFirstLayout {
             reset(to: word)
         }
+        if OverlayDebug.pinWinMenu {
+            pinVictoryParadeForPreview()
+        }
+    }
+
+    /// Debug: full word on the chain, win overlay up, S-slither under it.
+    func pinVictoryParadeForPreview(word: [Character] = Array("snakespeare")) {
+        guard viewportSize != .zero else { return }
+        guard mode == .dailyWord else { return }
+        if victoryParadeActive, self.word == word { return }
+
+        self.word = word
+        swallowing = []
+        body = word.enumerated().map { slot, character in
+            BodyLetter(
+                character: character,
+                slot: slot,
+                width: Self.width(of: character, in: font),
+                offset: 0,
+                bulge: 1,
+                emergence: 1,
+                opacity: LetterMatch.placed.opacity,
+                opacityHold: 0,
+                departure: nil
+            )
+        }
+        revealedSlots = Set(word.indices)
+        hasWon = true
+        canBoost = false
+        canBrake = false
+        desiredHeading = nil
+        setVictoryCopy(GameOverCopy.winLine())
+        fillTrailBehindHead()
+        layoutGlyphs()
+        updateCamera()
     }
 
     /// Pass a word to replay it (free daily). Omit to deal a new one (Pro).
@@ -1276,6 +1356,12 @@ final class WordSnakeEngine {
         isTimeUp = false
         continueGraceRemaining = 0
         epitaph = nil
+        victoryParadeActive = false
+        victoryBaseHeading = 0
+        victoryTravel = 0
+        fireworkCubes = []
+        nextFireworkAt = 0
+        fireworkLetterIndex = 0
         desiredHeading = nil
         lastTimestamp = nil
         boostUntil = 0
@@ -1501,7 +1587,9 @@ final class WordSnakeEngine {
         guard step > 0 else { return }
 
         updateFloaters(step: step)
-        fillTimeAttackFieldIfNeeded()
+        if !hasWon {
+            fillTimeAttackFieldIfNeeded()
+        }
         guard !isDead else { return }
 
         if mode == .timeAttack, !hasWon, !isDead {
@@ -1513,7 +1601,10 @@ final class WordSnakeEngine {
         }
 
         // A solved word stops the snake, but the chain keeps settling so it reads back in order.
-        if !hasWon, !isTimeUp {
+        // Daily and Time Attack then pick up a looping S-slither under the win overlay.
+        if victoryParadeActive {
+            advanceVictoryParade(step: step)
+        } else if !hasWon, !isTimeUp {
             // Always cruise at a steady speed. Drag direction only steers — never chases a point.
             // Turn rate stays capped by turnRadius; a latched flick keeps steering until aligned.
             if let desiredHeading {
@@ -1561,6 +1652,10 @@ final class WordSnakeEngine {
             }
 
             updateTrail(with: head)
+        }
+
+        if hasWon {
+            advanceFireworks(step: step, now: timestamp)
         }
 
         rebuildHeadingCache()
@@ -1895,7 +1990,7 @@ final class WordSnakeEngine {
         canBrake = false
         boostUntil = 0
         brakeUntil = 0
-        epitaph = GameOverCopy.clearWinLine()
+        setVictoryCopy(GameOverCopy.clearWinLine())
         pendingClassicClearGlow = true
         for index in body.indices where body[index].departure == nil && !body[index].isPurging {
             body[index].wordGlow = 0.001
@@ -2071,6 +2166,17 @@ final class WordSnakeEngine {
             floater.angle += floater.spin * step
             clampFloaterTilt(&floater)
 
+            if floater.isEjecting {
+                let view = CGRect(origin: cameraOrigin, size: viewportSize)
+                    .insetBy(dx: -floaterMaxSize * 3, dy: -floaterMaxSize * 3)
+                if !view.contains(floater.position) {
+                    floater.isEjecting = false
+                    floater.isCollected = true
+                }
+                floaters[index] = floater
+                continue
+            }
+
             // Bleed off impact energy without ever stalling the ambient drift.
             let speed = hypot(floater.velocity.x, floater.velocity.y)
             if speed > floaterDriftSpeed {
@@ -2090,6 +2196,8 @@ final class WordSnakeEngine {
             floaters[index] = floater
         }
 
+        if victoryParadeActive { return }
+
         // Eat before shouldering, or the neck would flick a letter away from the mouth.
         swallowFloaters()
         shoulderFloatersAside()
@@ -2101,6 +2209,13 @@ final class WordSnakeEngine {
     /// Indices of floaters near the camera. Rebuilt every frame because Classic can recycle
     /// swallowed letters back into the local off-screen field.
     private func refreshActiveFloaters() {
+        if victoryParadeActive {
+            activeFloaters.removeAll(keepingCapacity: true)
+            for index in floaters.indices where floaters[index].isEjecting {
+                activeFloaters.append(index)
+            }
+            return
+        }
         let window = CGRect(origin: cameraOrigin, size: viewportSize)
             .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
         activeFloaters.removeAll(keepingCapacity: true)
@@ -2146,6 +2261,7 @@ final class WordSnakeEngine {
         floaters[index].opacity = 1
         floaters[index].isDebris = false
         floaters[index].isCollected = false
+        floaters[index].isEjecting = false
         floaters[index].life = floaterLife
         floaters[index].seenByCamera = false
     }
@@ -2193,6 +2309,7 @@ final class WordSnakeEngine {
         floaters[index].opacity = 1
         floaters[index].isDebris = false
         floaters[index].isCollected = false
+        floaters[index].isEjecting = false
         floaters[index].life = floaterLife
         floaters[index].seenByCamera = false
     }
@@ -2330,7 +2447,195 @@ final class WordSnakeEngine {
         canBrake = false
         boostUntil = 0
         brakeUntil = 0
-        epitaph = GameOverCopy.winLine()
+        setVictoryCopy(GameOverCopy.winLine())
+    }
+
+    private func setVictoryCopy(_ line: String) {
+        epitaph = line
+        beginFireworks(at: lastTimestamp ?? Date().timeIntervalSinceReferenceDate)
+        if !isTutorial, mode == .dailyWord || mode == .timeAttack {
+            beginVictoryParade()
+        }
+    }
+
+    private func beginVictoryParade() {
+        victoryParadeActive = true
+        timeScale = 1
+        speed = cruiseSpeed
+        boostUntil = 0
+        brakeUntil = 0
+        victoryTravel = 0
+        victoryBaseHeading = heading
+        desiredHeading = heading
+        rebuildBody()
+        spaceLetters()
+        ejectOnscreenFloaters()
+    }
+
+    private func beginFireworks(at now: TimeInterval) {
+        fireworkCubes = []
+        fireworkLetterIndex = 0
+        spawnFireworkBurst()
+        nextFireworkAt = now + 1
+    }
+
+    private func advanceFireworks(step: CGFloat, now: TimeInterval) {
+        if now >= nextFireworkAt {
+            spawnFireworkBurst()
+            nextFireworkAt = now + 1
+        }
+
+        let drag = max(0, 1 - 0.9 * step)
+        let gravity = 160 * step
+        for index in fireworkCubes.indices {
+            fireworkCubes[index].age += step
+            fireworkCubes[index].position.x += fireworkCubes[index].velocity.x * step
+            fireworkCubes[index].position.y += fireworkCubes[index].velocity.y * step
+            fireworkCubes[index].velocity.x *= drag
+            fireworkCubes[index].velocity.y = fireworkCubes[index].velocity.y * drag + gravity
+            fireworkCubes[index].angle += fireworkCubes[index].spin * step
+        }
+        fireworkCubes.removeAll { $0.age >= $0.life }
+    }
+
+    private func spawnFireworkBurst() {
+        guard viewportSize.width > 80, viewportSize.height > 80 else { return }
+        let view = CGRect(origin: cameraOrigin, size: viewportSize).insetBy(dx: 28, dy: 64)
+        guard view.width > 40, view.height > 40 else { return }
+        let letters = fireworkSourceLetters()
+        guard !letters.isEmpty else { return }
+        let letter = letters[fireworkLetterIndex % letters.count]
+        fireworkLetterIndex += 1
+        let origin = CGPoint(
+            x: CGFloat.random(in: view.minX...view.maxX),
+            y: CGFloat.random(in: view.minY...view.maxY)
+        )
+        let life: CGFloat = 1
+        let count = Int.random(in: 8...12)
+        for _ in 0..<count {
+            let theta = CGFloat.random(in: 0 ..< (2 * .pi))
+            let speed = CGFloat.random(in: 70...150)
+            fireworkCubes.append(
+                FireworkCube(
+                    character: letter,
+                    position: origin,
+                    velocity: CGPoint(x: cos(theta) * speed, y: sin(theta) * speed),
+                    angle: CGFloat.random(in: -0.35...0.35),
+                    spin: CGFloat.random(in: -4...4),
+                    size: CGFloat.random(in: 16...22),
+                    age: 0,
+                    life: life
+                )
+            )
+        }
+    }
+
+    /// Letters currently on the win snake; fall back to the puzzle or last scored word.
+    private func fireworkSourceLetters() -> [Character] {
+        let live = body.compactMap { letter -> Character? in
+            guard letter.departure == nil else { return nil }
+            return letter.character
+        }
+        if !live.isEmpty { return live }
+        if !word.isEmpty { return word }
+        if let last = wordsScored.last, !last.isEmpty { return Array(last) }
+        return []
+    }
+
+    /// Same steering as a finger-drag: cruise, weave an S, turn away before the rim.
+    private func advanceVictoryParade(step: CGFloat) {
+        speed = cruiseSpeed
+        victoryTravel += speed * step
+        let turnLimit = min(maxTurnRate, max(speed, cruiseSpeed) / turnRadius) * step
+        steerVictoryDragAwayFromEdges(turnLimit: turnLimit)
+
+        let wavelength: CGFloat = 320
+        let swing: CGFloat = 0.85
+        let woven = victoryBaseHeading + swing * sin(2 * .pi * victoryTravel / wavelength)
+        let aim = headingKeepingHeadOnScreen(woven)
+        desiredHeading = aim
+        let difference = Self.normalizedAngle(aim - heading)
+        heading += min(max(difference, -turnLimit), turnLimit)
+        if abs(Self.normalizedAngle(aim - heading)) < 0.02 {
+            desiredHeading = nil
+        }
+
+        head.x += cos(heading) * speed * step
+        head.y += sin(heading) * speed * step
+        updateTrail(with: head)
+    }
+
+    /// Visible screen minus half a letter, so the head glyph stays on-pixel.
+    private func victoryScreenPad() -> CGRect {
+        let pad = max(font.pointSize, 28) * liveGlyphScale * 0.5
+        return CGRect(origin: cameraOrigin, size: viewportSize).insetBy(dx: pad, dy: pad)
+    }
+
+    /// Rotate the drag heading toward the interior when a look-ahead would leave the phone.
+    private func steerVictoryDragAwayFromEdges(turnLimit: CGFloat) {
+        let safe = headingKeepingHeadOnScreen(victoryBaseHeading)
+        let difference = Self.normalizedAngle(safe - victoryBaseHeading)
+        victoryBaseHeading += min(max(difference, -turnLimit), turnLimit)
+    }
+
+    /// Finger-style: keep this heading if it stays on-screen, otherwise aim inward.
+    private func headingKeepingHeadOnScreen(_ angle: CGFloat) -> CGFloat {
+        let pad = victoryScreenPad()
+        guard pad.width > 40, pad.height > 40 else { return angle }
+
+        let look = turnRadius * 2.4
+        let future = CGPoint(
+            x: head.x + cos(angle) * look,
+            y: head.y + sin(angle) * look
+        )
+        let margin = turnRadius
+
+        func push(_ value: CGFloat, minBound: CGFloat, maxBound: CGFloat) -> CGFloat {
+            if value < minBound { return 1 }
+            if value > maxBound { return -1 }
+            let innerMin = minBound + margin
+            let innerMax = maxBound - margin
+            guard innerMax > innerMin else { return 0 }
+            if value < innerMin { return (innerMin - value) / margin }
+            if value > innerMax { return (innerMax - value) / margin }
+            return 0
+        }
+
+        let px = push(future.x, minBound: pad.minX, maxBound: pad.maxX)
+            + 0.4 * push(head.x, minBound: pad.minX, maxBound: pad.maxX)
+        let py = push(future.y, minBound: pad.minY, maxBound: pad.maxY)
+            + 0.4 * push(head.y, minBound: pad.minY, maxBound: pad.maxY)
+        guard abs(px) + abs(py) > 0.02 else { return angle }
+        return atan2(sin(angle) + py, cos(angle) + px)
+    }
+
+    private func ejectOnscreenFloaters() {
+        let view = CGRect(origin: cameraOrigin, size: viewportSize)
+        let ejectSpeed: CGFloat = 560
+        for index in floaters.indices {
+            var floater = floaters[index]
+            guard !floater.isDebris, !floater.isCollected else { continue }
+            guard view.contains(floater.position) else { continue }
+            let p = floater.position
+            let left = p.x - view.minX
+            let right = view.maxX - p.x
+            let top = p.y - view.minY
+            let bottom = view.maxY - p.y
+            let nearest = min(left, right, top, bottom)
+            let dir: CGPoint
+            if nearest == left {
+                dir = CGPoint(x: -1, y: 0)
+            } else if nearest == right {
+                dir = CGPoint(x: 1, y: 0)
+            } else if nearest == top {
+                dir = CGPoint(x: 0, y: -1)
+            } else {
+                dir = CGPoint(x: 0, y: 1)
+            }
+            floater.velocity = CGPoint(x: dir.x * ejectSpeed, y: dir.y * ejectSpeed)
+            floater.isEjecting = true
+            floaters[index] = floater
+        }
     }
 
     private func retargetTimeAttackBranchesIfPrefixChanged() {

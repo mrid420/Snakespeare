@@ -9,16 +9,20 @@ import Foundation
 /// lines live in separate banks; the shuffled banks deal without immediate repeats.
 enum GameOverCopy {
     private static let win: [String] = [
-        "Well spoken, wordsmith! The tongue hath found its glory.",
+        "Well spoken, wordsmith! The snake hath found its glory.",
         "Thy quill hath conquered, a victory worthy of the bard himself!",
         "Huzzah! Not a letter wasted, not a word unearned.",
         "The alphabet bows before thee, o master of verse!",
         "A triumph most eloquent, thy wit hath no equal this eve.",
-        "Thou hast spoken true, and fortune smiles upon thy tongue.",
+        "Thou hast spoken true, and fortune smiles upon thy snake.",
         "Snakespeare himself would weep with pride, good player.",
         "Victory! Thy words shall echo through the ages.",
         "Well met, clever one, the letters yield to thy command.",
         "A masterstroke! Even kings envy such wordplay.",
+        "All hail, victorious champion! Thee wonneth the game!",
+        "Hark! The heavens ring with thy praise, valorous champion!",
+        "By my troth, a magnificent conquest! Valorous champion!",
+        "Joy and fair fortune attend thee! Thou hast mastered the field, champion!",
     ]
 
     /// Close: only one or two letters still missing from the word.
