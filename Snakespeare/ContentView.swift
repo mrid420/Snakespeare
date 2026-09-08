@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var isTutorial = false
     @State private var proStore = ProStore()
     @State private var daily = DailyProgress()
+    @State private var speedSettings = SnakeSpeedSettings()
+    @State private var appearance = AppAppearance()
 
     init(startsInGame: Bool = false) {
         _hasStarted = State(initialValue: startsInGame)
@@ -57,8 +59,11 @@ struct ContentView: View {
         }
         .environment(proStore)
         .environment(daily)
+        .environment(speedSettings)
+        .environment(appearance)
         .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)
+        .invertedPalette(appearance.invertColors)
     }
 
     private func beginRun(mode: GameMode) {

@@ -13,9 +13,13 @@ enum OverlayDebug {
 }
 
 struct PauseMenuOverlay: View {
+    var showsSettings: Bool = false
+    var playMode: GameMode = .dailyWord
+    var isTutorial: Bool = false
     var onResume: () -> Void
     var onHome: () -> Void
     var onSettings: () -> Void
+    var onSettingsBack: () -> Void = {}
     var onExit: () -> Void
 
     var body: some View {
@@ -25,10 +29,18 @@ struct PauseMenuOverlay: View {
                 .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 5) {
-                pauseItem("play", action: onResume)
-                pauseItem("home", action: onHome)
-                pauseItem("settings", action: onSettings)
-                pauseItem("exit", action: onExit)
+                if showsSettings {
+                    SettingsMenuColumn(
+                        onBack: onSettingsBack,
+                        playMode: playMode,
+                        isTutorial: isTutorial
+                    )
+                } else {
+                    pauseItem("play", action: onResume)
+                    pauseItem("home", action: onHome)
+                    pauseItem("settings", action: onSettings)
+                    pauseItem("exit", action: onExit)
+                }
             }
             .background {
                 GeometryReader { geo in
@@ -79,6 +91,10 @@ struct GameOverOverlay: View {
     var onPlayAgain: () -> Void
     var onHome: () -> Void
     var onSettings: () -> Void
+    var showsSettings: Bool = false
+    var playMode: GameMode = .dailyWord
+    var isTutorial: Bool = false
+    var onSettingsBack: () -> Void = {}
     var onShare: () -> Void
 
     private var title: String {
@@ -116,13 +132,21 @@ struct GameOverOverlay: View {
                 Spacer()
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        if let continueTitle, let onContinue {
-                            lossItem(continueTitle, action: onContinue)
+                        if showsSettings {
+                            SettingsMenuColumn(
+                                onBack: onSettingsBack,
+                                playMode: playMode,
+                                isTutorial: isTutorial
+                            )
+                        } else {
+                            if let continueTitle, let onContinue {
+                                lossItem(continueTitle, action: onContinue)
+                            }
+                            lossItem("play", action: onPlayAgain)
+                            lossItem("share", action: onShare)
+                            lossItem("home", action: onHome)
+                            lossItem("settings", action: onSettings)
                         }
-                        lossItem("play", action: onPlayAgain)
-                        lossItem("share", action: onShare)
-                        lossItem("home", action: onHome)
-                        lossItem("settings", action: onSettings)
                     }
                     Spacer()
                 }
@@ -330,7 +354,23 @@ private struct TutorialButtonCallout: View {
 
 #Preview("Pause") {
     PauseMenuOverlay(onResume: {}, onHome: {}, onSettings: {}, onExit: {})
+        .environment(SnakeSpeedSettings())
+        .environment(AppAppearance())
         .preferredColorScheme(.dark)
+}
+
+#Preview("Pause settings") {
+    PauseMenuOverlay(
+        showsSettings: true,
+        onResume: {},
+        onHome: {},
+        onSettings: {},
+        onSettingsBack: {},
+        onExit: {}
+    )
+    .environment(SnakeSpeedSettings())
+    .environment(AppAppearance())
+    .preferredColorScheme(.dark)
 }
 
 #Preview("Game Over") {
@@ -343,6 +383,8 @@ private struct TutorialButtonCallout: View {
         onSettings: {},
         onShare: {}
     )
+    .environment(SnakeSpeedSettings())
+    .environment(AppAppearance())
     .preferredColorScheme(.dark)
 }
 
@@ -357,5 +399,7 @@ private struct TutorialButtonCallout: View {
         onSettings: {},
         onShare: {}
     )
+    .environment(SnakeSpeedSettings())
+    .environment(AppAppearance())
     .preferredColorScheme(.dark)
 }

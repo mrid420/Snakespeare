@@ -17,6 +17,7 @@ extension View {
 private struct ProPaywallModifier: ViewModifier {
     @Binding var isPresented: Bool
     @Environment(ProStore.self) private var proStore
+    @Environment(AppAppearance.self) private var appearance
 
     func body(content: Content) -> some View {
         content
@@ -36,6 +37,7 @@ private struct ProPaywallModifier: ViewModifier {
                         isPresented = false
                     }
                     .preferredColorScheme(.dark)
+                    .invertedPalette(appearance.invertColors)
             }
     }
 }

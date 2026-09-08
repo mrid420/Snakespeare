@@ -20,6 +20,7 @@ struct WordSnakeView: View {
     @State private var letterHintsUnlocked = false
     @State private var extraPurgesUnlocked = false
     @State private var extraTimeAttackHintsUnlocked = false
+    @State private var timeAttackContinuesUsed = 0
     @State private var isPaused = false
     @State private var showSettings = false
     /// When the live clue should drop. Frozen into `hintRemaining` while paused.
@@ -31,6 +32,7 @@ struct WordSnakeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ProStore.self) private var proStore
     @Environment(DailyProgress.self) private var daily
+    @Environment(SnakeSpeedSettings.self) private var speedSettings
 
     var onHome: () -> Void
     let isTutorial: Bool
@@ -55,7 +57,13 @@ struct WordSnakeView: View {
     /// 0 at rest (half opacity), 1 while a correct Daily pickup is lighting the score.
     @State private var scorePulse: CGFloat = 0
     @State private var scorePulseTask: Task<Void, Never>?
+    @State private var winFlashOpacity: CGFloat = 0
+    @State private var winFlashPlayed = false
+    @State private var winFlashTask: Task<Void, Never>?
     private let letterPopTimes = LetterPopTimes()
+    /// White hit, then the rest of the second peels off to the win screen.
+    private static let winFlashHit: TimeInterval = 0.12
+    private static let winFlashReveal: TimeInterval = 0.88
 
     private enum TutorialPhase: Equatable {
         case welcome
@@ -126,7 +134,20 @@ struct WordSnakeView: View {
     }
 
     private var tutorialHoldsWorld: Bool {
-        isTutorial && tutorialPhase != .playing
+        guard isTutorial else { return false }
+        if engine.mode == .dailyWord {
+            switch tutorialPhase {
+            case .head, .arrows, .playing: return false
+            default: return true
+            }
+        }
+        if engine.mode == .classic {
+            switch tutorialPhase {
+            case .field, .head, .arrows, .playing: return false
+            default: return true
+            }
+        }
+        return tutorialPhase != .playing
     }
 
     private var tutorialShowsHUD: Bool {
@@ -208,7 +229,6 @@ struct WordSnakeView: View {
         runStack
             .background(Color.canvasBlack)
             .animation(.easeOut(duration: 0.2), value: engine.isDead)
-            .animation(.easeOut(duration: 0.2), value: engine.hasWon)
             .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
             .ignoresSafeArea()
             .statusBarHidden()
@@ -220,6 +240,7 @@ struct WordSnakeView: View {
                 tutorialEatCoachTask?.cancel()
                 purgeStrobeTask?.cancel()
                 scorePulseTask?.cancel()
+                winFlashTask?.cancel()
                 music.stop()
             }
             .onChange(of: isPlaying) { _, playing in
@@ -272,17 +293,21 @@ struct WordSnakeView: View {
                 await proStore.refresh()
             }
             .proPaywall(isPresented: $showPaywall)
-            .alert("Settings", isPresented: $showSettings) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("Settings will be available in a future update.")
+            .onAppear {
+                applyPlayCruiseSpeed()
+                wireScoreTracking()
             }
-            .onAppear { wireScoreTracking() }
+            .onChange(of: speedSettings.daily) { _, _ in applyPlayCruiseSpeed() }
+            .onChange(of: speedSettings.classic) { _, _ in applyPlayCruiseSpeed() }
+            .onChange(of: speedSettings.timeAttack) { _, _ in applyPlayCruiseSpeed() }
             .task {
                 await runTutorialCinematic()
             }
             .onChange(of: engine.hasWon) { _, won in
-                if won { finishRunIfNeeded(didWin: true) }
+                if won {
+                    playWinReveal()
+                    finishRunIfNeeded(didWin: true)
+                }
             }
             .onChange(of: engine.isDead) { _, dead in
                 if dead, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
@@ -415,6 +440,7 @@ struct WordSnakeView: View {
                                 .fill(Color.black)
                         )
                         .padding(.horizontal, 20)
+                        .padding(.top, engine.mode == .timeAttack ? cornerHitSize : 0)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                         .zIndex(8)
@@ -499,6 +525,16 @@ struct WordSnakeView: View {
 
             if !isPlaying {
                 gameOverOverlay
+                    .transaction { $0.animation = nil }
+                    .allowsHitTesting(displayedWinFlash < 0.2)
+            }
+
+            if displayedWinFlash > 0 {
+                Color.white
+                    .ignoresSafeArea()
+                    .opacity(displayedWinFlash)
+                    .allowsHitTesting(false)
+                    .zIndex(20)
             }
         }
     }
@@ -641,14 +677,19 @@ struct WordSnakeView: View {
         .frame(width: Self.hudBarWidth, height: Self.hudBarHeight)
     }
 
+    private func applyPlayCruiseSpeed() {
+        engine.applyPlayCruiseSpeed(speedSettings.speed(for: engine.mode))
+    }
+
     private var displayedScore: Int {
-        scoreTracker.score(didWin: engine.hasWon, mode: engine.mode)
+        isTutorial ? 0 : scoreTracker.score(didWin: engine.hasWon, mode: engine.mode)
     }
 
     private var continueOfferTitle: String? {
         guard !isTutorial, !engine.hasWon else { return nil }
         if engine.mode == .timeAttack, engine.isTimeUp {
-            return "+10 seconds"
+            guard timeAttackContinuesUsed < TierRules.timeAttackAdBonusesPerRun else { return nil }
+            return "+\(Int(TierRules.timeAttackAdBonusSeconds)) seconds"
         }
         if engine.mode == .classic, engine.isDead {
             return "continue"
@@ -663,9 +704,13 @@ struct WordSnakeView: View {
 
     private var pauseOverlay: some View {
         PauseMenuOverlay(
-            onResume: { setPaused(false) },
+            showsSettings: showSettings,
+            playMode: engine.mode,
+            isTutorial: isTutorial,
+            onResume: { showSettings = false; setPaused(false) },
             onHome: goHome,
             onSettings: { showSettings = true },
+            onSettingsBack: { showSettings = false },
             onExit: exitToBackground
         )
         .transition(.identity)
@@ -683,9 +728,38 @@ struct WordSnakeView: View {
             onPlayAgain: requestNextRun,
             onHome: goHome,
             onSettings: { showSettings = true },
+            showsSettings: showSettings,
+            playMode: engine.mode,
+            isTutorial: isTutorial,
+            onSettingsBack: { showSettings = false },
             onShare: shareGameOverCard
         )
         .zIndex(10)
+    }
+
+    /// Covers the win screen on the same frame `hasWon` flips, before `onChange` runs.
+    private var displayedWinFlash: CGFloat {
+        guard !OverlayDebug.pinWinMenu else { return 0 }
+        if engine.hasWon, !winFlashPlayed { return 1 }
+        return winFlashOpacity
+    }
+
+    private func playWinReveal() {
+        guard !OverlayDebug.pinWinMenu else { return }
+        winFlashTask?.cancel()
+        var hit = Transaction()
+        hit.disablesAnimations = true
+        withTransaction(hit) {
+            winFlashOpacity = 1
+            winFlashPlayed = true
+        }
+        winFlashTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.winFlashHit * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: Self.winFlashReveal)) {
+                winFlashOpacity = 0
+            }
+        }
     }
 
     private var pauseButton: some View {
@@ -842,6 +916,7 @@ struct WordSnakeView: View {
     }
 
     private func goHome() {
+        showSettings = false
         finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
         brakeMusicTask?.cancel()
@@ -860,17 +935,23 @@ struct WordSnakeView: View {
         brakeMusicTask?.cancel()
         brakeMusicTask = nil
         isPaused = false
+        showSettings = false
         hintsUsedThisRun = 0
         purgesUsedThisRun = 0
         extraHintsUnlocked = false
         letterHintsUnlocked = false
         extraPurgesUnlocked = false
         extraTimeAttackHintsUnlocked = false
+        timeAttackContinuesUsed = 0
         timeAttackHintArmed = false
         runScoreSaved = false
         scorePulseTask?.cancel()
         scorePulseTask = nil
         scorePulse = 0
+        winFlashTask?.cancel()
+        winFlashTask = nil
+        winFlashOpacity = 0
+        winFlashPlayed = false
         letterPopTimes.reset()
         if isTutorial {
             switch engine.mode {
@@ -965,11 +1046,8 @@ struct WordSnakeView: View {
                     hintIsCoach = false
                 }
             }
-            scoreTracker.recordLetter(isCorrect: true)
-            pulseScoreHighlight()
             return
         }
-        scoreTracker.recordLetter(isCorrect: false)
         tutorialEatCoachTask?.cancel()
         showTutorialCoach(Self.tutorialPurgeCoach)
         strobePurgeButton()
@@ -1023,6 +1101,7 @@ struct WordSnakeView: View {
         } else {
             engine.absorbIdle(until: now)
             isPaused = false
+            showSettings = false
             if isPlaying {
                 music.resume()
                 syncMusicRate()
@@ -1079,6 +1158,7 @@ struct WordSnakeView: View {
             setPaused(false)
             showHint()
         case .extraTime:
+            timeAttackContinuesUsed += 1
             resumeAfterContinue(extraTime: TierRules.timeAttackAdBonusSeconds)
         case .classicRevive:
             resumeAfterContinue()
@@ -1292,19 +1372,24 @@ struct WordSnakeView: View {
         if Task.isCancelled { return }
 
         tutorialPhase = .field
-        tutorialOnscreenFloaterOrder = onscreenFloaterOrder()
-        tutorialRevealedFloaterCount = 0
-        tutorialRevealAllFloaters = false
-        tutorialGridVisible = false
-        letterPopTimes.reset()
-        let popCount = tutorialOnscreenFloaterOrder.count
-        for index in 0..<popCount {
-            tutorialRevealedFloaterCount = index + 1
-            try? await Task.sleep(for: .milliseconds(55))
-            if Task.isCancelled { return }
+        if engine.mode == .classic {
+            tutorialRevealAllFloaters = true
+            tutorialGridVisible = true
+        } else {
+            tutorialOnscreenFloaterOrder = onscreenFloaterOrder()
+            tutorialRevealedFloaterCount = 0
+            tutorialRevealAllFloaters = false
+            tutorialGridVisible = false
+            letterPopTimes.reset()
+            let popCount = tutorialOnscreenFloaterOrder.count
+            for index in 0..<popCount {
+                tutorialRevealedFloaterCount = index + 1
+                try? await Task.sleep(for: .milliseconds(55))
+                if Task.isCancelled { return }
+            }
+            tutorialRevealAllFloaters = true
+            tutorialGridVisible = true
         }
-        tutorialRevealAllFloaters = true
-        tutorialGridVisible = true
 
         tutorialPhase = .head
         tutorialHeadGlow = 0
@@ -1485,4 +1570,6 @@ extension Color {
     WordSnakeView(startingWord: Array("lantern"))
         .environment(ProStore())
         .environment(DailyProgress())
+        .environment(SnakeSpeedSettings())
+        .environment(AppAppearance())
 }

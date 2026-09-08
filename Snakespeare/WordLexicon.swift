@@ -32,6 +32,11 @@ final class WordLexicon {
         for word in words {
             insert(word)
         }
+        // So 3-letter words that live only in the hardcoded set still
+        // have prefix paths for field bait and continuation checks.
+        for word in Self.commonThreeLetterWords {
+            insert(word)
+        }
     }
 
     /// Next letters of dictionary words that share `prefix`, minus the intended continuation.
@@ -50,26 +55,39 @@ final class WordLexicon {
         return node.isTerminal
     }
 
-    /// Everyday English for Time Attack. Three-letter words must be on the common list
-    /// (`raw` yes, `von` no); longer words just need the dictionary and no proper name.
+    /// Time Attack scoring. Length 3–12, not a run of one letter (`aaa`),
+    /// and not three identical letters in a row (`xxiii`).
+    /// Three-letter words may come from `words.txt` or `commonThreeLetterWords`.
+    /// Longer words must be in the bundled dictionary. Proper names stay out.
     func isPlayableWord(_ letters: [Character]) -> Bool {
         guard letters.count >= 3, letters.count <= 12 else { return false }
         guard Set(letters).count >= 2 else { return false }
-        guard letters.contains(where: { Self.vowels.contains($0) }) else { return false }
-        guard isWord(letters) else { return false }
+        guard !hasTripleLetterRun(letters) else { return false }
         let text = String(letters)
-        if let cached = playableCache[text] { return cached }
-        let allowed: Bool
         if letters.count == 3 {
-            allowed = Self.commonThreeLetterWords.contains(text) && !isProperName(text)
+            guard isWord(letters) || Self.commonThreeLetterWords.contains(text) else { return false }
         } else {
-            allowed = !isProperName(text)
+            guard isWord(letters) else { return false }
         }
+        if let cached = playableCache[text] { return cached }
+        let allowed = !isProperName(text)
         playableCache[text] = allowed
         return allowed
     }
 
-    private static let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+    /// `xxiii`, `xxxii` — any three identical letters in a row.
+    private func hasTripleLetterRun(_ letters: [Character]) -> Bool {
+        var run = 1
+        for index in 1..<letters.count {
+            if letters[index] == letters[index - 1] {
+                run += 1
+                if run >= 3 { return true }
+            } else {
+                run = 1
+            }
+        }
+        return false
+    }
 
     private var playableCache: [String: Bool] = [:]
     private let nameTagger = NLTagger(tagSchemes: [.nameType])
@@ -103,7 +121,7 @@ final class WordLexicon {
         return reachable
     }
 
-    /// Next letters that stay on a path to a playable word, used to bait Time Attack without fluff like `von`.
+    /// Next letters that stay on a path to a playable word.
     func playableNextLetters(after prefix: [Character], minLength: Int, maxLength: Int) -> [Character] {
         let key = "\(String(prefix))|\(minLength)|\(maxLength)"
         if let cached = nextLetterCache[key] { return cached }

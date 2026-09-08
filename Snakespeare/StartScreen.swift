@@ -5,15 +5,6 @@
 
 import SwiftUI
 
-/// Which launch layout to show. Option 1 is the current design; 2 and 3 are for exploration.
-enum StartScreenVariant {
-    case option1
-    case option2
-    case option3
-
-    static let current: StartScreenVariant = .option2
-}
-
 /// Launch screen shown on every app start, before a run begins.
 struct StartScreen: View {
     var onPlay: (GameMode) -> Void
@@ -29,70 +20,114 @@ struct StartScreen: View {
     @State private var careerScore = 0
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Lower ribbon. `nil` is 31% of width, clamped 72…140.
+    private let marquee1FontSize: CGFloat? = nil
+    /// One track above marquee 1.
+    private let marquee2FontSize: CGFloat? = 150
+    /// One track above marquee 2.
+    private let marquee3FontSize: CGFloat? = 160
+    /// One track above marquee 3.
+    private let marquee4FontSize: CGFloat? = 170
+    /// One track above marquee 4.
+    private let marquee5FontSize: CGFloat? = 180
+    /// Extra space after the ink extents. Keep small — this is what opens the visual gap.
+    private let ribbonClearance: CGFloat = 0
+
     private var marqueePaused: Bool {
         showPaywall
             || showRestoreAlert
-            || showSettings
             || showScore
             || scenePhase != .active
     }
 
     var body: some View {
-        optionView
-            .statusBarHidden()
-            .persistentSystemOverlays(.hidden)
-            .task {
-                ScoreStore.ensureCareerSeeded()
-                careerScore = ScoreStore.careerScore
-                guard !PreviewHost.isActive else { return }
-                WordLexicon.prewarm()
-                GameMusicPlayer.prewarm()
-                await proStore.refresh()
-            }
-            .proPaywall(isPresented: $showPaywall)
-            .alert("Purchases", isPresented: $showRestoreAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(proStore.restoreMessage ?? "")
-            }
-            .alert("Settings", isPresented: $showSettings) {
-                Button("Restore") {
-                    Task {
-                        await proStore.restore()
-                        showRestoreAlert = proStore.restoreMessage != nil
-                    }
-                }
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("Settings will be available in a future update.")
-            }
-            .alert("Score", isPresented: $showScore) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("\(careerScore)")
-            }
-    }
-
-    @ViewBuilder
-    private var optionView: some View {
         let session = StartScreenSession(
             isPro: proStore.isPro,
             showModes: $showModes,
+            showSettings: $showSettings,
             tutorialMenu: $tutorialMenu,
             marqueePaused: marqueePaused,
             onPlay: onPlay,
             onTutorial: onTutorial,
-            onSettings: { showSettings = true },
             onScore: { showScore = true },
             onGoPro: presentPaywall
         )
-        switch StartScreenVariant.current {
-        case .option1:
-            StartScreenOption1(session: session)
-        case .option2:
-            StartScreenOption2(session: session)
-        case .option3:
-            StartScreenOption3(session: session)
+
+        GeometryReader { geo in
+            let marquee1Size = marquee1FontSize ?? Self.defaultMarqueeFontSize(in: geo.size)
+            let marquee2Size = marquee2FontSize ?? marquee1Size
+            let marquee3Size = marquee3FontSize ?? marquee1Size
+            let marquee4Size = marquee4FontSize ?? marquee1Size
+            let marquee5Size = marquee5FontSize ?? marquee1Size
+
+            let marquee2Offset = -Self.ribbonOffset(
+                lowerSize: marquee1Size,
+                upperSize: marquee2Size,
+                clearance: ribbonClearance
+            )
+            let marquee3Offset = marquee2Offset - Self.ribbonOffset(
+                lowerSize: marquee2Size,
+                upperSize: marquee3Size,
+                clearance: ribbonClearance
+            )
+            let marquee4Offset = marquee3Offset - Self.ribbonOffset(
+                lowerSize: marquee3Size,
+                upperSize: marquee4Size,
+                clearance: ribbonClearance
+            )
+            let marquee5Offset = marquee4Offset - Self.ribbonOffset(
+                lowerSize: marquee4Size,
+                upperSize: marquee5Size,
+                clearance: ribbonClearance
+            )
+
+            ZStack {
+                Color.canvasBlack
+                    .ignoresSafeArea()
+
+                StartScreenGrid()
+                    .ignoresSafeArea()
+
+                if !session.isShowingRulesDetail {
+                    CurvedTitleMarquee(
+                        layers: [
+                            MarqueeLayer(verticalOffset: marquee5Offset, fontSize: marquee5FontSize),
+                            MarqueeLayer(verticalOffset: marquee4Offset, fontSize: marquee4FontSize),
+                            MarqueeLayer(verticalOffset: marquee3Offset, fontSize: marquee3FontSize),
+                            MarqueeLayer(verticalOffset: marquee2Offset, fontSize: marquee2FontSize),
+                            MarqueeLayer(verticalOffset: 0, fontSize: marquee1FontSize),
+                        ],
+                        isPaused: session.marqueePaused
+                    )
+                    .ignoresSafeArea()
+                }
+
+                VStack {
+                    Spacer()
+                    StartScreenMenu(session: session)
+                }
+            }
+        }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .task {
+            ScoreStore.ensureCareerSeeded()
+            careerScore = ScoreStore.careerScore
+            guard !PreviewHost.isActive else { return }
+            WordLexicon.prewarm()
+            GameMusicPlayer.prewarm()
+            await proStore.refresh()
+        }
+        .proPaywall(isPresented: $showPaywall)
+        .alert("Purchases", isPresented: $showRestoreAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(proStore.restoreMessage ?? "")
+        }
+        .alert("Score", isPresented: $showScore) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("\(careerScore)")
         }
     }
 
@@ -104,11 +139,21 @@ struct StartScreen: View {
         }
         showPaywall = true
     }
+
+    private static func defaultMarqueeFontSize(in size: CGSize) -> CGFloat {
+        max(min(size.width * 0.31, 140), 72)
+    }
+
+    private static func ribbonOffset(lowerSize: CGFloat, upperSize: CGFloat, clearance: CGFloat) -> CGFloat {
+        0.40 * lowerSize + 0.42 * upperSize + clearance
+    }
 }
 
-#Preview("Option 2") {
+#Preview("Start") {
     StartScreen(onPlay: { _ in }, onTutorial: { _ in })
         .environment(ProStore())
         .environment(DailyProgress())
+        .environment(SnakeSpeedSettings())
+        .environment(AppAppearance())
         .preferredColorScheme(.dark)
 }

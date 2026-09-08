@@ -1,0 +1,292 @@
+//
+//  SnakeSpeedSettings.swift
+//  Snakespeare
+//
+
+import Foundation
+import SwiftUI
+
+/// Play-mode cruise speed. Each mode keeps its own default. Tutorials always run at `tutorial`.
+enum SnakeSpeed {
+    static let minimum: CGFloat = 100
+    static let maximum: CGFloat = 220
+    static let tutorial: CGFloat = 150
+
+    static func defaultPlay(for mode: GameMode) -> CGFloat {
+        switch mode {
+        case .dailyWord: return 175
+        case .classic: return 220
+        case .timeAttack: return 150
+        }
+    }
+
+    static func clamp(_ value: CGFloat) -> CGFloat {
+        min(max(value.rounded(), minimum), maximum)
+    }
+
+    static func playCruise(for mode: GameMode) -> CGFloat {
+        defaultPlay(for: mode)
+    }
+}
+
+@Observable
+@MainActor
+final class SnakeSpeedSettings {
+    var daily: CGFloat {
+        didSet { persist(.dailyWord, current: daily, assign: { daily = $0 }) }
+    }
+    var classic: CGFloat {
+        didSet { persist(.classic, current: classic, assign: { classic = $0 }) }
+    }
+    var timeAttack: CGFloat {
+        didSet { persist(.timeAttack, current: timeAttack, assign: { timeAttack = $0 }) }
+    }
+
+    init() {
+        daily = SnakeSpeed.playCruise(for: .dailyWord)
+        classic = SnakeSpeed.playCruise(for: .classic)
+        timeAttack = SnakeSpeed.playCruise(for: .timeAttack)
+    }
+
+    func speed(for mode: GameMode) -> CGFloat {
+        switch mode {
+        case .dailyWord: daily
+        case .classic: classic
+        case .timeAttack: timeAttack
+        }
+    }
+
+    func setSpeed(_ value: CGFloat, for mode: GameMode) {
+        switch mode {
+        case .dailyWord: daily = value
+        case .classic: classic = value
+        case .timeAttack: timeAttack = value
+        }
+    }
+
+    func setAllPlaySpeeds(_ value: CGFloat) {
+        let clamped = SnakeSpeed.clamp(value)
+        daily = clamped
+        classic = clamped
+        timeAttack = clamped
+    }
+
+    private func persist(_: GameMode, current: CGFloat, assign: (CGFloat) -> Void) {
+        let clamped = SnakeSpeed.clamp(current)
+        if clamped != current {
+            assign(clamped)
+        }
+    }
+}
+
+/// Square-thumb slider; live value sits at the top-right of the track.
+struct SquareSpeedSlider: View {
+    @Binding var value: CGFloat
+    var range: ClosedRange<CGFloat> = SnakeSpeed.minimum...SnakeSpeed.maximum
+    var isEnabled: Bool = true
+    var caption: String? = nil
+    var accessibilityName: String = "Speed"
+
+    private let handle: CGFloat = 14
+    private let trackHeight: CGFloat = 3
+    private let width: CGFloat = 240
+
+    var body: some View {
+        let display = Int(value.rounded())
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if let caption {
+                    Text(caption)
+                        .font(.custom("HelveticaNeue", size: 22))
+                        .foregroundStyle(.white)
+                }
+                Spacer(minLength: 0)
+                Text("\(display) pt/s")
+                    .font(.custom("HelveticaNeue", size: 22))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 72, alignment: .trailing)
+            }
+            GeometryReader { geo in
+                let usable = max(geo.size.width - handle, 1)
+                let t = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let x = min(max(t, 0), 1) * usable
+
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.22))
+                        .frame(height: trackHeight)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: handle, height: handle)
+                        .offset(x: x)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            guard isEnabled else { return }
+                            let raw = (drag.location.x - handle / 2) / usable
+                            let clamped = min(max(raw, 0), 1)
+                            value = (range.lowerBound + clamped * (range.upperBound - range.lowerBound)).rounded()
+                        }
+                )
+                .allowsHitTesting(isEnabled)
+            }
+            .frame(height: handle)
+        }
+        .frame(width: width)
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue("\(display) pt/s")
+        .accessibilityAdjustableAction { direction in
+            guard isEnabled else { return }
+            switch direction {
+            case .increment:
+                value = min(value + 1, range.upperBound)
+            case .decrement:
+                value = max(value - 1, range.lowerBound)
+            @unknown default:
+                break
+            }
+        }
+    }
+}
+
+struct SettingsMenuColumn: View {
+    var onBack: () -> Void
+    /// Pause / game-over settings show one speed slider for the current mode.
+    /// Start screen uses a universal slider that sets every play mode.
+    var playMode: GameMode? = nil
+    var isTutorial: Bool = false
+
+    @Environment(SnakeSpeedSettings.self) private var speedSettings
+    @Environment(AppAppearance.self) private var appearance
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("speed")
+                .font(.custom("HelveticaNeue", size: 34))
+                .foregroundStyle(.white)
+            if isTutorial {
+                SquareSpeedSlider(value: .constant(SnakeSpeed.tutorial), isEnabled: false)
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
+                    .accessibilityHint("Fixed during tutorial")
+            } else if let playMode {
+                SquareSpeedSlider(value: speedSettings.binding(for: playMode))
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
+            } else {
+                SquareSpeedSlider(value: speedSettings.universalBinding)
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
+                    .accessibilityHint("Applies to daily, classic, and time attack")
+            }
+            whiteToggleRow
+            settingsItem("back", action: onBack)
+                .padding(.top, 8)
+        }
+        .background {
+            GeometryReader { geo in
+                let leftGap = geo.frame(in: .global).minX
+                Rectangle()
+                    .fill(Color.black)
+                    .padding(.trailing, -36)
+                    .padding(.vertical, -12)
+                    .padding(.leading, -leftGap)
+            }
+        }
+    }
+
+    private var whiteToggleRow: some View {
+        let box: CGFloat = 22
+        return HStack(alignment: .center, spacing: 12) {
+            Text("white")
+                .font(.custom("HelveticaNeue", size: 34))
+                .foregroundStyle(.white)
+            Button {
+                self.appearance.invertColors.toggle()
+            } label: {
+                ZStack {
+                    Rectangle()
+                        .strokeBorder(Color.white, lineWidth: 1.5)
+                    if appearance.invertColors {
+                        Rectangle()
+                            .fill(Color.white)
+                            .padding(4)
+                    }
+                }
+                .frame(width: box, height: box)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("White")
+            .accessibilityValue(appearance.invertColors ? "On" : "Off")
+        }
+    }
+
+    private func settingsItem(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.custom("HelveticaNeue", size: 34))
+            .foregroundStyle(.white)
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+    }
+}
+
+private extension SnakeSpeedSettings {
+    func binding(for mode: GameMode) -> Binding<CGFloat> {
+        Binding(
+            get: { self.speed(for: mode) },
+            set: { self.setSpeed($0, for: mode) }
+        )
+    }
+
+    var universalBinding: Binding<CGFloat> {
+        Binding(
+            get: { self.daily },
+            set: { newValue in
+                // Leave per-mode defaults alone until the handle actually moves.
+                guard newValue != self.daily else { return }
+                self.setAllPlaySpeeds(newValue)
+            }
+        )
+    }
+}
+
+/// Palette invert: blacks become white and whites become black.
+@Observable
+@MainActor
+final class AppAppearance {
+    private static let invertKey = "snakespeare.invertColors"
+
+    var invertColors: Bool {
+        didSet { UserDefaults.standard.set(invertColors, forKey: Self.invertKey) }
+    }
+
+    init() {
+        invertColors = UserDefaults.standard.bool(forKey: Self.invertKey)
+    }
+}
+
+extension View {
+    /// Flattens the view then inverts luminance so black/white swap together, including Canvas.
+    func invertedPalette(_ invert: Bool) -> some View {
+        modifier(InvertPaletteModifier(invert: invert))
+    }
+}
+
+private struct InvertPaletteModifier: ViewModifier {
+    var invert: Bool
+
+    func body(content: Content) -> some View {
+        if invert {
+            content
+                .compositingGroup()
+                .colorInvert()
+        } else {
+            content
+        }
+    }
+}

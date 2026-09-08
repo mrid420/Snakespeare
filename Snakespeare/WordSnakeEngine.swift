@@ -127,8 +127,9 @@ final class WordSnakeEngine {
     /// Point radius of the tightest turn the snake can make.
     private let turnRadius: CGFloat = 46
     private let maxTurnRate: CGFloat = 7.5
-    private let cruiseSpeed: CGFloat = 220
-    private let boostSpeed: CGFloat = 440
+    /// Play cruise comes from settings; tutorials always use `SnakeSpeed.tutorial`.
+    private var cruiseSpeed: CGFloat
+    private var boostSpeed: CGFloat { cruiseSpeed * 2 }
     private let boostDuration: TimeInterval = 2
     private let boostCooldown: TimeInterval = 4
     private let brakeDuration: TimeInterval = 2
@@ -156,28 +157,25 @@ final class WordSnakeEngine {
     private let dailyOpeningViewSpacing: CGFloat = 179
     private let tutorialOpeningViewSpacing: CGFloat = 98
     private let timeAttackOpeningViewSpacing: CGFloat = 178
-    /// Local pool for Classic. Collection uses a separate quota; this pool keeps the nearby field alive.
-    private let classicFloaterCount = 220
-    private let classicLetterGoal = 190
-    /// Same lattice as a normal Classic run; only the nearest letters are planted.
+    /// Classic plants this many letters and never replaces them. The bar fills when they are gone.
+    private let classicLetterGoal = 400
+    /// Tutorial Classic uses the same letter behavior, with a shorter field.
     private let classicTutorialFloaterCount = 50
-    /// Tutorial opens sparse for the cinematic, then can grow into a small playable cloud.
-    private let classicTutorialLocalFloaterCount = 120
-    private let classicOpeningViewSpacing: CGFloat = 168
+    /// Centre-to-centre gap so Classic letters sit a short travel apart, not in a tight cloud.
+    private let classicOpeningViewSpacing: CGFloat = 200
 
     private var fieldLetterCount: Int {
         let full: Int
         switch mode {
         case .timeAttack: full = timeAttackFloaterCount
         case .dailyWord: full = dailyFloaterCount
-        case .classic: full = classicFloaterCount
+        case .classic: full = classicLetterGoal
         }
         return PreviewHost.isActive ? min(full, 80) : full
     }
 
     private var classicLocalFieldCap: Int {
-        let full = isTutorial ? classicTutorialLocalFloaterCount : classicFloaterCount
-        return PreviewHost.isActive ? min(full, 80) : full
+        PreviewHost.isActive ? min(classicRunLetterGoal, 80) : classicRunLetterGoal
     }
 
     private var classicRunLetterGoal: Int {
@@ -263,7 +261,12 @@ final class WordSnakeEngine {
     /// Letters this far outside the camera are left frozen — nothing on screen can touch them.
     private let floaterActiveMargin: CGFloat = 600
     /// Playable world in points — many screens across, like slither.io.
-    let worldSize = CGSize(width: 10_000, height: 10_000)
+    private static let playfieldWorldSize = CGSize(width: 10_000, height: 10_000)
+    /// Classic arena is half the usual diameter. Experimental; easy to revert.
+    private static let classicWorldSize = CGSize(width: 5_000, height: 5_000)
+    var worldSize: CGSize {
+        mode == .classic ? Self.classicWorldSize : Self.playfieldWorldSize
+    }
     var worldCenter: CGPoint {
         CGPoint(x: worldSize.width * 0.5, y: worldSize.height * 0.5)
     }
@@ -298,12 +301,14 @@ final class WordSnakeEngine {
     }
     /// Letters still needed to clear Classic. 0 in other modes.
     private(set) var classicLettersRemaining = 0
+    /// How many letters this Classic run planted. The bar and the canvas share this quota.
+    private var classicLetterQuota = 0
     var classicCollectionProgress: CGFloat {
         guard mode == .classic else { return 0 }
         if classicLettersRemaining <= 0 {
             return hasWon ? 1 : 0
         }
-        let goal = max(classicRunLetterGoal, 1)
+        let goal = max(classicLetterQuota, 1)
         return CGFloat(goal - classicLettersRemaining) / CGFloat(goal)
     }
     /// The chain, head first. Always in reading order, since a letter only joins where it belongs.
@@ -367,7 +372,7 @@ final class WordSnakeEngine {
     /// Slots of `word` a collected letter has claimed, whether or not it has reached its place yet.
     private(set) var revealedSlots: Set<Int> = []
     private(set) var hasWon = false
-    /// Daily / Time Attack: the chain keeps slithering on a looping S after the win overlay is up.
+    /// The chain keeps slithering on a looping S after the win overlay is up.
     @ObservationIgnored
     private var victoryParadeActive = false
     /// Drag heading for the win beat, before the S-weave is added.
@@ -390,7 +395,7 @@ final class WordSnakeEngine {
     @ObservationIgnored
     private var pendingTimeAttackPurge = false
 
-    /// Simulation rate while a hint is showing, and during the Daily / Time Attack win parade.
+    /// Simulation rate while a hint is showing, and during the win parade.
     @ObservationIgnored
     var timeScale: CGFloat = 1
 
@@ -432,6 +437,7 @@ final class WordSnakeEngine {
         font = UIFont(name: "Helvetica-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
         self.mode = mode
         self.isTutorial = isTutorial
+        cruiseSpeed = isTutorial ? SnakeSpeed.tutorial : SnakeSpeed.playCruise(for: mode)
         switch mode {
         case .dailyWord:
             let chosen = word ?? WordBank.shared.next()
@@ -467,6 +473,7 @@ final class WordSnakeEngine {
         pendingTimeAttackWordLength = nil
         pendingClassicClearGlow = false
         classicLettersRemaining = mode == .classic ? classicRunLetterGoal : 0
+        classicLetterQuota = classicLettersRemaining
         timeAttackCommittedCount = 0
         if mode == .timeAttack {
             timeAttackDuration = mode.runDuration ?? 60
@@ -753,7 +760,9 @@ final class WordSnakeEngine {
                     ? GameOverCopy.copiedWinLine()
                     : GameOverCopy.winLine()
             )
-            WordBank.shared.recordWin(for: word)
+            if !isTutorial {
+                WordBank.shared.recordWin(for: word)
+            }
         }
     }
 
@@ -1317,6 +1326,13 @@ final class WordSnakeEngine {
         }
     }
 
+    /// Play modes follow the settings slider. Tutorials stay at `SnakeSpeed.tutorial`.
+    func applyPlayCruiseSpeed(_ value: CGFloat) {
+        guard !isTutorial else { return }
+        let next = min(max(value.rounded(), SnakeSpeed.minimum), SnakeSpeed.maximum)
+        cruiseSpeed = next
+    }
+
     /// Debug: full word on the chain, win overlay up, S-slither under it.
     func pinVictoryParadeForPreview(word: [Character] = Array("snakespeare")) {
         guard viewportSize != .zero else { return }
@@ -1600,8 +1616,7 @@ final class WordSnakeEngine {
             tickTimeAttack(step: clockStep)
         }
 
-        // A solved word stops the snake, but the chain keeps settling so it reads back in order.
-        // Daily and Time Attack then pick up a looping S-slither under the win overlay.
+        // Daily, Time Attack, and Classic then pick up a looping S-slither under the win overlay.
         if victoryParadeActive {
             advanceVictoryParade(step: step)
         } else if !hasWon, !isTimeUp {
@@ -1642,9 +1657,6 @@ final class WordSnakeEngine {
             if isOutOfWorld(head) {
                 if continueGraceRemaining > 0 {
                     clampHeadInsideWorld()
-                } else if mode == .classic, !isTutorial {
-                    die(shatter: false)
-                    return
                 } else {
                     die()
                     return
@@ -1670,7 +1682,7 @@ final class WordSnakeEngine {
             die()
         }
         if mode == .classic, !hasWon, !isDead, continueGraceRemaining <= 0, headHitsBody() {
-            die(shatter: isTutorial)
+            die()
         }
     }
 
@@ -1796,6 +1808,10 @@ final class WordSnakeEngine {
         }
         if isOutOfWorld(head) {
             clampHeadInsideWorld()
+        }
+        if trail.isEmpty {
+            fillTrailBehindHead()
+            layoutGlyphs()
         }
     }
 
@@ -1948,28 +1964,33 @@ final class WordSnakeEngine {
         floaters = sites.map { makeFloater(at: $0) }
     }
 
-    /// Classic starts near spawn, then recycles this pool forward as the snake roams.
+    /// Classic starts near spawn with a finite pool, then walks that leftover pool forward as the snake roams.
     private func spawnClassicField() {
         let spacing = openingLetterSpacing
-        let openingCount = isTutorial ? classicTutorialFloaterCount : classicLocalFieldCap
+        let openingCount = classicLocalFieldCap
         let packedArea = CGFloat(openingCount) * spacing * spacing * sqrt(3) / 2
-        let radius = max(
+        var radius = max(
             sqrt(packedArea / .pi),
             hypot(viewportSize.width, viewportSize.height)
         )
-        let bounds = CGRect(
-            x: worldCenter.x - radius,
-            y: worldCenter.y - radius,
-            width: radius * 2,
-            height: radius * 2
-        )
-        var sites = hexSites(
-            in: bounds,
-            spacing: spacing,
-            jitter: spacing * 0.10
-        ).filter { site in
-            hypot(site.x - worldCenter.x, site.y - worldCenter.y) <= radius - 80
-                && !isInOpeningKeepout(site)
+        var sites: [CGPoint] = []
+        for _ in 0..<6 {
+            let bounds = CGRect(
+                x: worldCenter.x - radius,
+                y: worldCenter.y - radius,
+                width: radius * 2,
+                height: radius * 2
+            )
+            sites = hexSites(
+                in: bounds,
+                spacing: spacing,
+                jitter: spacing * 0.10
+            ).filter { site in
+                hypot(site.x - worldCenter.x, site.y - worldCenter.y) <= radius - 80
+                    && !isInOpeningKeepout(site)
+            }
+            if sites.count >= openingCount { break }
+            radius *= 1.12
         }
         if sites.count > openingCount {
             sites.sort {
@@ -1979,7 +2000,8 @@ final class WordSnakeEngine {
             sites.removeLast(sites.count - openingCount)
         }
         floaters = sites.map { makeFloater(at: $0) }
-        classicLettersRemaining = classicRunLetterGoal
+        classicLetterQuota = floaters.count
+        classicLettersRemaining = classicLetterQuota
     }
 
     private func winClassic() {
@@ -2043,14 +2065,6 @@ final class WordSnakeEngine {
 
         guard !empty.isEmpty else { return }
         empty.shuffle()
-
-        while floaters.count < classicLocalFieldCap, let site = empty.popLast() {
-            let index = floaters.count
-            floaters.append(makeFloater(at: site))
-            used.insert(index)
-        }
-
-        guard !empty.isEmpty else { return }
 
         let center = CGPoint(x: nearby.midX, y: nearby.midY)
         var donors = floaters.indices.filter { index in
@@ -2206,8 +2220,7 @@ final class WordSnakeEngine {
         refreshNearbyFloaterLetters()
     }
 
-    /// Indices of floaters near the camera. Rebuilt every frame because Classic can recycle
-    /// swallowed letters back into the local off-screen field.
+    /// Indices of floaters near the camera. Rebuilt every frame as Classic relocates the leftover pool.
     private func refreshActiveFloaters() {
         if victoryParadeActive {
             activeFloaters.removeAll(keepingCapacity: true)
@@ -2266,37 +2279,6 @@ final class WordSnakeEngine {
         floaters[index].seenByCamera = false
     }
 
-    private func recycleClassicFloater(_ index: Int) {
-        guard mode == .classic, floaters.indices.contains(index) else { return }
-        guard !floaters[index].isDebris else { return }
-        let visible = CGRect(origin: cameraOrigin, size: viewportSize)
-            .insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
-        let nearby = CGRect(origin: cameraOrigin, size: viewportSize)
-            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
-        let wanted = classicOpeningViewSpacing * 0.5
-
-        var best: CGPoint?
-        var bestClearance: CGFloat = -1
-
-        for _ in 0 ..< 32 {
-            let candidate = CGPoint(
-                x: CGFloat.random(in: nearby.minX...nearby.maxX),
-                y: CGFloat.random(in: nearby.minY...nearby.maxY)
-            )
-            guard !visible.contains(candidate) else { continue }
-            guard !isInOpeningKeepout(candidate, extra: floaters[index].radius) else { continue }
-            guard isInsidePlayableField(candidate, radius: floaters[index].radius) else { continue }
-            let clearance = nearestFloaterDistance(to: candidate, ignoring: index)
-            if clearance > bestClearance {
-                bestClearance = clearance
-                best = candidate
-                if clearance >= wanted { break }
-            }
-        }
-
-        resetFloater(index, at: best ?? randomClassicOffscreenPoint(fallback: floaters[index].position))
-    }
-
     private func resetFloater(_ index: Int, at position: CGPoint) {
         guard floaters.indices.contains(index) else { return }
         floaters[index].position = position
@@ -2312,24 +2294,6 @@ final class WordSnakeEngine {
         floaters[index].isEjecting = false
         floaters[index].life = floaterLife
         floaters[index].seenByCamera = false
-    }
-
-    private func randomClassicOffscreenPoint(fallback: CGPoint) -> CGPoint {
-        let visible = CGRect(origin: cameraOrigin, size: viewportSize)
-            .insetBy(dx: -floaterMaxSize, dy: -floaterMaxSize)
-        let nearby = CGRect(origin: cameraOrigin, size: viewportSize)
-            .insetBy(dx: -floaterActiveMargin, dy: -floaterActiveMargin)
-        for _ in 0 ..< 40 {
-            let candidate = CGPoint(
-                x: CGFloat.random(in: nearby.minX...nearby.maxX),
-                y: CGFloat.random(in: nearby.minY...nearby.maxY)
-            )
-            guard !visible.contains(candidate) else { continue }
-            guard !isInOpeningKeepout(candidate) else { continue }
-            guard isInsidePlayableField(candidate, radius: floaterMaxSize) else { continue }
-            return candidate
-        }
-        return fallback
     }
 
     private func isInsidePlayableField(_ point: CGPoint, radius: CGFloat) -> Bool {
@@ -2453,9 +2417,7 @@ final class WordSnakeEngine {
     private func setVictoryCopy(_ line: String) {
         epitaph = line
         beginFireworks(at: lastTimestamp ?? Date().timeIntervalSinceReferenceDate)
-        if !isTutorial, mode == .dailyWord || mode == .timeAttack {
-            beginVictoryParade()
-        }
+        beginVictoryParade()
     }
 
     private func beginVictoryParade() {
@@ -2887,7 +2849,7 @@ final class WordSnakeEngine {
                 guard !floaters[morsel.index].isCollected else { continue }
                 swallow(floaters[morsel.index].character)
                 guard !isDead else { break }
-                recycleClassicFloater(morsel.index)
+                floaters[morsel.index].isCollected = true
             }
             refreshActiveFloaters()
             return

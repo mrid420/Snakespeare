@@ -13,21 +13,22 @@ enum TutorialMenu: Equatable {
     case rulesDetail(GameMode)
 }
 
-/// Actions and menu state shared by every start-screen option.
+/// Actions and menu state for the launch screen.
 struct StartScreenSession {
     let isPro: Bool
     var showModes: Binding<Bool>
+    var showSettings: Binding<Bool>
     var tutorialMenu: Binding<TutorialMenu>
     /// True when an overlay covers the start screen — marquees should freeze.
+    /// Settings stays live so the title ribbon keeps moving behind the slider.
     var marqueePaused: Bool = false
     let onPlay: (GameMode) -> Void
     let onTutorial: (GameMode) -> Void
-    let onSettings: () -> Void
     let onScore: () -> Void
     let onGoPro: () -> Void
 
     var showingSubmenu: Bool {
-        showModes.wrappedValue || tutorialMenu.wrappedValue != .closed
+        showModes.wrappedValue || showSettings.wrappedValue || tutorialMenu.wrappedValue != .closed
     }
 
     var isShowingRulesDetail: Bool {
@@ -79,7 +80,11 @@ struct StartScreenMenu: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 5) {
-                if session.showModes.wrappedValue {
+                if session.showSettings.wrappedValue {
+                    SettingsMenuColumn(
+                        onBack: { session.showSettings.wrappedValue = false }
+                    )
+                } else if session.showModes.wrappedValue {
                     menuItem("daily") { session.onPlay(.dailyWord) }
                     menuItem("classic") { session.onPlay(.classic) }
                     menuItem("time attack") { session.onPlay(.timeAttack) }
@@ -112,7 +117,7 @@ struct StartScreenMenu: View {
                         menuItem("play") { session.showModes.wrappedValue = true }
                         menuItem("score", action: session.onScore)
                         menuItem("tutorial") { session.tutorialMenu.wrappedValue = .kinds }
-                        menuItem("settings", action: session.onSettings)
+                        menuItem("settings") { session.showSettings.wrappedValue = true }
                         if !session.isPro {
                             menuItem("go pro", action: session.onGoPro)
                         }

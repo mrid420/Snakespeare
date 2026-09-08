@@ -21,7 +21,7 @@ enum AdUnlock: String, Identifiable {
         case .letterHints: "Letter hints"
         case .extraPurges: "3 more purges"
         case .extraTimeAttackHints: "Another hint"
-        case .extraTime: "+10 seconds"
+        case .extraTime: "+\(Int(TierRules.timeAttackAdBonusSeconds)) seconds"
         case .classicRevive: "Continue"
         }
     }
@@ -37,7 +37,7 @@ enum AdUnlock: String, Identifiable {
         case .extraTimeAttackHints:
             "Watch an ad to unlock more Time Attack hints for this run."
         case .extraTime:
-            "Watch an ad to add 10 seconds and keep this Time Attack going."
+            "Watch an ad to add \(Int(TierRules.timeAttackAdBonusSeconds)) seconds. You can do this \(TierRules.timeAttackAdBonusesPerRun) times per run."
         case .classicRevive:
             "Watch an ad to resume Classic from where you fell."
         }
@@ -51,6 +51,7 @@ struct AdUnlockSheet: View {
 
     @State private var ads = RewardedAdManager.shared
     @State private var showAdError = false
+    @Environment(AppAppearance.self) private var appearance
 
     var body: some View {
         ZStack {
@@ -85,6 +86,7 @@ struct AdUnlockSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .invertedPalette(appearance.invertColors)
         .presentationDetents([.medium])
         .onAppear {
             ads.loadIfNeeded()

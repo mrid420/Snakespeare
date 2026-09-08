@@ -11,18 +11,29 @@ import Foundation
 @Observable
 @MainActor
 final class DailyProgress {
+    /// Testing: a new Daily word on each app launch. Set `false` for production (one word per personal day).
+    static let dealNewWordOnLaunch = true
+
     private(set) var todaysWord: [Character] = Array("lantern")
 
     private let epochKey = "snakespeare.daily.epoch"
     private let periodKey = "snakespeare.daily.period"
     private let wordKey = "snakespeare.daily.word"
     private static let dayLength: TimeInterval = 24 * 60 * 60
+    private var hasDealtThisLaunch = false
 
     init() {
         rollIfNeeded()
     }
 
     func rollIfNeeded() {
+        if Self.dealNewWordOnLaunch {
+            guard !hasDealtThisLaunch else { return }
+            hasDealtThisLaunch = true
+            dealNewWord()
+            return
+        }
+
         let defaults = UserDefaults.standard
         let now = Date().timeIntervalSince1970
         let epoch = personalEpoch(now: now, defaults: defaults)
@@ -34,9 +45,16 @@ final class DailyProgress {
             return
         }
 
+        dealNewWord(period: period)
+    }
+
+    private func dealNewWord(period: Int? = nil) {
         let word = WordBank.shared.next()
         todaysWord = word
-        defaults.set(period, forKey: periodKey)
+        let defaults = UserDefaults.standard
+        if let period {
+            defaults.set(period, forKey: periodKey)
+        }
         defaults.set(String(word), forKey: wordKey)
     }
 

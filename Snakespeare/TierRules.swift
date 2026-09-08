@@ -12,7 +12,8 @@ enum TierRules {
     static let freeTimeAttackHints = 2
     static let purgesPerGame = 6
     static let freePurges = 3
-    static let timeAttackAdBonusSeconds: TimeInterval = 10
+    static let timeAttackAdBonusSeconds: TimeInterval = 20
+    static let timeAttackAdBonusesPerRun = 3
 
     static let monthlyUSD = 1.99
     static let monthlyINR = 190

@@ -9,15 +9,17 @@ import UIKit
 /// Launch title: a continuous "snakespeare" ribbon cruising right to left along the path.
 struct CurvedTitleMarquee: View {
     var word: String = "snakespeare"
-    /// Matches in-game cruise; easy to retune.
-    var speed: CGFloat = 120
+    /// Title ribbon only — independent of the in-game speed slider.
+    var speed: CGFloat = Self.titleRibbonSpeed
     var layers: [MarqueeLayer]
     /// Freeze the ribbon without advancing wall-clock motion.
     var isPaused: Bool = false
 
+    static let titleRibbonSpeed: CGFloat = 120
+
     init(
         word: String = "snakespeare",
-        speed: CGFloat = 120,
+        speed: CGFloat = Self.titleRibbonSpeed,
         verticalOffset: CGFloat = 0,
         fontSize: CGFloat? = nil,
         isPaused: Bool = false
@@ -30,7 +32,7 @@ struct CurvedTitleMarquee: View {
 
     init(
         word: String = "snakespeare",
-        speed: CGFloat = 120,
+        speed: CGFloat = Self.titleRibbonSpeed,
         layers: [MarqueeLayer],
         isPaused: Bool = false
     ) {
