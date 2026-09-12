@@ -11,13 +11,14 @@ struct StartScreen: View {
     var onTutorial: (GameMode) -> Void
 
     @Environment(ProStore.self) private var proStore
+    @Environment(AppleAccount.self) private var appleAccount
     @State private var showPaywall = false
     @State private var showRestoreAlert = false
     @State private var showSettings = false
     @State private var showScore = false
     @State private var showModes = false
     @State private var tutorialMenu: TutorialMenu = .closed
-    @State private var careerScore = 0
+    @State private var lobby = GameMusicPlayer()
     @Environment(\.scenePhase) private var scenePhase
 
     /// Lower ribbon. `nil` is 31% of width, clamped 72…140.
@@ -37,6 +38,7 @@ struct StartScreen: View {
         showPaywall
             || showRestoreAlert
             || showScore
+            || appleAccount.notice != nil
             || scenePhase != .active
     }
 
@@ -45,11 +47,11 @@ struct StartScreen: View {
             isPro: proStore.isPro,
             showModes: $showModes,
             showSettings: $showSettings,
+            showScore: $showScore,
             tutorialMenu: $tutorialMenu,
             marqueePaused: marqueePaused,
             onPlay: onPlay,
             onTutorial: onTutorial,
-            onScore: { showScore = true },
             onGoPro: presentPaywall
         )
 
@@ -110,12 +112,31 @@ struct StartScreen: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .onAppear {
+            lobby.playLobby()
+        }
+        .onDisappear {
+            lobby.stopLobby()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Preview canvas is rarely `.active`, so pausing here would mute the lobby immediately.
+            guard !PreviewHost.isActive else { return }
+            if phase == .active {
+                lobby.playLobby()
+            } else {
+                lobby.pauseLobby()
+            }
+        }
         .task {
             ScoreStore.ensureCareerSeeded()
-            careerScore = ScoreStore.careerScore
-            guard !PreviewHost.isActive else { return }
+            if PreviewHost.isActive {
+                GameMusicPlayer.prewarm()
+                lobby.playLobby()
+                return
+            }
             WordLexicon.prewarm()
             GameMusicPlayer.prewarm()
+            lobby.playLobby()
             await proStore.refresh()
         }
         .proPaywall(isPresented: $showPaywall)
@@ -124,11 +145,18 @@ struct StartScreen: View {
         } message: {
             Text(proStore.restoreMessage ?? "")
         }
-        .alert("Score", isPresented: $showScore) {
+        .alert("Account", isPresented: accountNoticePresented) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(careerScore)")
+            Text(appleAccount.notice ?? "")
         }
+    }
+
+    private var accountNoticePresented: Binding<Bool> {
+        Binding(
+            get: { appleAccount.notice != nil },
+            set: { if !$0 { appleAccount.notice = nil } }
+        )
     }
 
     private func presentPaywall() {
@@ -155,5 +183,6 @@ struct StartScreen: View {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
+        .environment(AppleAccount())
         .preferredColorScheme(.dark)
 }

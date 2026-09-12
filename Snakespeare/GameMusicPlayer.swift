@@ -5,26 +5,36 @@
 
 import AVFoundation
 import Foundation
+import SwiftUI
 
-/// Loops `Snakespare BG Loop.aac` while a run is in progress, and plays HUD one-shots.
+/// Loops lobby audio on the start menu, the in-run bed, and HUD one-shots.
 final class GameMusicPlayer {
     enum Effect: String {
         case hint = "Hint"
         case pause = "Pause Fx"
         case purge = "Purge"
+        case gameStart = "gamestart"
+        case die = "die"
     }
 
     private static let eatClips = ["E1", "E2", "E3", "E4", "E5", "E6", "E7.1"]
 
     private var player: AVAudioPlayer?
+    private var lobbyPlayer: AVAudioPlayer?
     private var effectPlayers: [AVAudioPlayer] = []
     private var eatIndex = 0
     private static var prepared: AVAudioPlayer?
+    private static var preparedLobby: AVAudioPlayer?
+    private static let clicks = GameMusicPlayer()
 
-    /// Decode the track on the start menu so the first run does not wait on I/O.
+    /// Decode tracks on the start menu so the first tap does not wait on I/O.
     static func prewarm() {
-        guard prepared == nil else { return }
-        prepared = makeLoopPlayer()
+        if prepared == nil {
+            prepared = makeLoopPlayer()
+        }
+        if preparedLobby == nil {
+            preparedLobby = makeLobbyPlayer()
+        }
     }
 
     func play() {
@@ -65,8 +75,34 @@ final class GameMusicPlayer {
         player?.currentTime = 0
     }
 
+    func playLobby() {
+        if lobbyPlayer == nil {
+            lobbyPlayer = Self.preparedLobby
+            Self.preparedLobby = nil
+            if lobbyPlayer == nil {
+                lobbyPlayer = Self.makeLobbyPlayer()
+            }
+        }
+        guard lobbyPlayer?.isPlaying == false else { return }
+        lobbyPlayer?.play()
+    }
+
+    func pauseLobby() {
+        lobbyPlayer?.pause()
+    }
+
+    func stopLobby() {
+        lobbyPlayer?.stop()
+        lobbyPlayer?.currentTime = 0
+    }
+
     func playEffect(_ effect: Effect) {
-        playClip(effect.rawValue)
+        playClip(effect.rawValue, ext: effect == .gameStart ? "m4a" : "aac")
+    }
+
+    /// `Hint.aac` for every control tap. Shared so menus without a run player still click.
+    static func playClick() {
+        clicks.playEffect(.hint)
     }
 
     func resetEatCycle() {
@@ -99,14 +135,24 @@ final class GameMusicPlayer {
     }
 
     private static func makeLoopPlayer() -> AVAudioPlayer? {
-        guard let url = audioURL(resource: "Snakespare BG Loop", ext: "aac") else { return nil }
+        loopingPlayer(resource: "Snakespare BG Loop", enableRate: true)
+    }
+
+    private static func makeLobbyPlayer() -> AVAudioPlayer? {
+        loopingPlayer(resource: "lobby", enableRate: false)
+    }
+
+    private static func loopingPlayer(resource: String, enableRate: Bool) -> AVAudioPlayer? {
+        guard let url = audioURL(resource: resource, ext: "aac") else { return nil }
         do {
             try activateSession()
             let player = try AVAudioPlayer(contentsOf: url)
             player.numberOfLoops = -1
             player.volume = 0.45
-            player.enableRate = true
-            player.rate = 1
+            if enableRate {
+                player.enableRate = true
+                player.rate = 1
+            }
             player.prepareToPlay()
             return player
         } catch {
@@ -140,4 +186,21 @@ final class GameMusicPlayer {
         }
         return nil
     }
+}
+
+/// Plain chrome with `Hint.aac` on trigger. Use instead of `.plain` on in-app buttons.
+struct MenuClickButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) {
+            GameMusicPlayer.playClick()
+            configuration.trigger()
+        } label: {
+            configuration.label
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == MenuClickButtonStyle {
+    static var menuClick: MenuClickButtonStyle { MenuClickButtonStyle() }
 }

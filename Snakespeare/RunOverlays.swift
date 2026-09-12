@@ -63,7 +63,7 @@ struct PauseMenuOverlay: View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
-            .buttonStyle(.plain)
+            .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
 
@@ -161,7 +161,7 @@ struct GameOverOverlay: View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
-            .buttonStyle(.plain)
+            .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
 }

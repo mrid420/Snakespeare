@@ -31,6 +31,7 @@ struct WordSnakeView: View {
     @State private var brakeMusicTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ProStore.self) private var proStore
+    @Environment(AppleAccount.self) private var appleAccount
     @Environment(DailyProgress.self) private var daily
     @Environment(SnakeSpeedSettings.self) private var speedSettings
 
@@ -228,7 +229,10 @@ struct WordSnakeView: View {
             .ignoresSafeArea()
             .statusBarHidden()
             .persistentSystemOverlays(.hidden)
-            .onAppear { music.play() }
+            .onAppear {
+                music.playEffect(.gameStart)
+                music.play()
+            }
             .onDisappear {
                 endHint()
                 brakeMusicTask?.cancel()
@@ -305,7 +309,10 @@ struct WordSnakeView: View {
                 }
             }
             .onChange(of: engine.isDead) { _, dead in
-                if dead, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
+                if dead {
+                    music.playEffect(.die)
+                    if continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
+                }
             }
             .onChange(of: engine.isTimeUp) { _, up in
                 if up, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
@@ -559,7 +566,7 @@ struct WordSnakeView: View {
         }) {
             cornerIcon("puke")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.menuClick)
         .disabled(!purgeButtonEnabled)
         .opacity(purgeButtonOpacity)
         .animation(.easeInOut(duration: 0.35), value: purgeStrobePulse)
@@ -574,13 +581,12 @@ struct WordSnakeView: View {
 
     private var hintButton: some View {
         Button(action: {
-            music.playEffect(.hint)
             showHint()
         }) {
             cornerIcon(hintIconOn ? "hint on" : "hint off")
                 .animation(nil, value: hintIconOn)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.menuClick)
         .disabled(!hintButtonEnabled)
         .opacity(hintButtonLit ? 1 : 0.28)
         .accessibilityLabel("Hint")
@@ -760,7 +766,7 @@ struct WordSnakeView: View {
         }) {
             cornerIcon(isPaused ? "play" : "pause")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.menuClick)
         .disabled((!isPlaying && !isPaused) || tutorialIntroActive)
         .opacity(tutorialHUDLit || isPlaying || isPaused ? 1 : 0.28)
         .accessibilityLabel(isPaused ? "Resume" : "Pause")
@@ -770,7 +776,7 @@ struct WordSnakeView: View {
         Button(action: requestBoost) {
             cornerIcon("boost", rotation: 90)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.menuClick)
         .disabled(!boostButtonEnabled)
         .opacity(tutorialHUDLit || boostButtonEnabled ? 1 : 0.28)
         .accessibilityLabel("Boost")
@@ -989,6 +995,7 @@ struct WordSnakeView: View {
         }
         wireScoreTracking()
         music.resetEatCycle()
+        music.playEffect(.gameStart)
         music.play()
     }
 
@@ -1051,7 +1058,7 @@ struct WordSnakeView: View {
         runScoreSaved = true
         if isTutorial { return }
         let finalScore = scoreTracker.score(didWin: didWin, mode: engine.mode)
-        ScoreStore.addCareerPoints(finalScore)
+        appleAccount.addCareerPoints(finalScore)
         let label: String
         switch engine.mode {
         case .timeAttack:
@@ -1566,4 +1573,5 @@ extension Color {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
+        .environment(AppleAccount())
 }

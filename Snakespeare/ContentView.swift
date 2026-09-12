@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var daily = DailyProgress()
     @State private var speedSettings = SnakeSpeedSettings()
     @State private var appearance = AppAppearance()
+    @State private var appleAccount = AppleAccount()
 
     init(startsInGame: Bool = false) {
         _hasStarted = State(initialValue: startsInGame)
@@ -61,6 +62,11 @@ struct ContentView: View {
         .environment(daily)
         .environment(speedSettings)
         .environment(appearance)
+        .environment(appleAccount)
+        .task {
+            guard !PreviewHost.isActive else { return }
+            await appleAccount.restoreSession()
+        }
         .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)
         .invertedPalette(appearance.invertColors)

@@ -18,17 +18,20 @@ struct StartScreenSession {
     let isPro: Bool
     var showModes: Binding<Bool>
     var showSettings: Binding<Bool>
+    var showScore: Binding<Bool>
     var tutorialMenu: Binding<TutorialMenu>
     /// True when an overlay covers the start screen — marquees should freeze.
     /// Settings stays live so the title ribbon keeps moving behind the slider.
     var marqueePaused: Bool = false
     let onPlay: (GameMode) -> Void
     let onTutorial: (GameMode) -> Void
-    let onScore: () -> Void
     let onGoPro: () -> Void
 
     var showingSubmenu: Bool {
-        showModes.wrappedValue || showSettings.wrappedValue || tutorialMenu.wrappedValue != .closed
+        showModes.wrappedValue
+            || showSettings.wrappedValue
+            || showScore.wrappedValue
+            || tutorialMenu.wrappedValue != .closed
     }
 
     var isShowingRulesDetail: Bool {
@@ -84,6 +87,10 @@ struct StartScreenMenu: View {
                     SettingsMenuColumn(
                         onBack: { session.showSettings.wrappedValue = false }
                     )
+                } else if session.showScore.wrappedValue {
+                    ScoreMenuColumn(
+                        onBack: { session.showScore.wrappedValue = false }
+                    )
                 } else if session.showModes.wrappedValue {
                     menuItem("daily") { session.onPlay(.dailyWord) }
                     menuItem("classic") { session.onPlay(.classic) }
@@ -115,7 +122,7 @@ struct StartScreenMenu: View {
                             .padding(.top, 8)
                     case .closed:
                         menuItem("play") { session.showModes.wrappedValue = true }
-                        menuItem("score", action: session.onScore)
+                        menuItem("score") { session.showScore.wrappedValue = true }
                         menuItem("tutorial") { session.tutorialMenu.wrappedValue = .kinds }
                         menuItem("settings") { session.showSettings.wrappedValue = true }
                         if !session.isPro {
@@ -135,7 +142,7 @@ struct StartScreenMenu: View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
-            .buttonStyle(.plain)
+            .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
 

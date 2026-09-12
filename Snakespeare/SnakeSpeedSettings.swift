@@ -220,7 +220,7 @@ struct SettingsMenuColumn: View {
                 }
                 .frame(width: box, height: box)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.menuClick)
             .accessibilityLabel("White")
             .accessibilityValue(appearance.invertColors ? "On" : "Off")
         }
@@ -230,7 +230,7 @@ struct SettingsMenuColumn: View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
             .foregroundStyle(.white)
-            .buttonStyle(.plain)
+            .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
 }

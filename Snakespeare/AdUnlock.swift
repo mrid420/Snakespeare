@@ -77,12 +77,12 @@ struct AdUnlockSheet: View {
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(.white.opacity(watchButtonEnabled ? 0.45 : 0.2), lineWidth: 1)
                     )
-                    .buttonStyle(.plain)
+                    .buttonStyle(.menuClick)
                     .disabled(!watchButtonEnabled)
                 Button("Go Pro", action: onGoPro)
                     .font(.custom("HelveticaNeue-Medium", size: 15))
                     .foregroundStyle(.white.opacity(0.45))
-                    .buttonStyle(.plain)
+                    .buttonStyle(.menuClick)
             }
         }
         .preferredColorScheme(.dark)

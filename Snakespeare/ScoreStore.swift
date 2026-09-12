@@ -18,6 +18,7 @@ enum ScoreStore {
     private static let storageKey = "snakespeare.scores"
     private static let careerKey = "snakespeare.careerScore"
     private static let careerSeededKey = "snakespeare.careerScore.seeded"
+    private static let lastPushedKey = "snakespeare.careerScore.lastPushed"
     private static let maxEntries = 200
 
     /// Running total across Daily Word, Classic, and Time Attack.
@@ -40,6 +41,19 @@ enum ScoreStore {
     static func addCareerPoints(_ points: Int) {
         guard points > 0 else { return }
         UserDefaults.standard.set(careerScore + points, forKey: careerKey)
+    }
+
+    static func replaceCareerScore(_ value: Int) {
+        UserDefaults.standard.set(max(0, value), forKey: careerKey)
+    }
+
+    /// Career total last written to CloudKit. Unsynced local points are `careerScore - lastPushed`.
+    static var lastPushedCareerScore: Int {
+        UserDefaults.standard.integer(forKey: lastPushedKey)
+    }
+
+    static func setLastPushedCareerScore(_ value: Int) {
+        UserDefaults.standard.set(max(0, value), forKey: lastPushedKey)
     }
 
     static func save(word: String, score: Int, didWin: Bool) {
