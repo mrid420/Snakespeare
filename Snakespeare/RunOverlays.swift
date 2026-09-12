@@ -167,10 +167,10 @@ struct GameOverOverlay: View {
 }
 
 enum TutorialHUDButton: Int, CaseIterable, Hashable {
-    case pause
-    case hint
-    case purge
     case boost
+    case hint
+    case pause
+    case purge
 
     var label: String {
         switch self {
@@ -330,13 +330,13 @@ private struct TutorialButtonCallout: View {
     private func center(in size: CGSize) -> CGPoint {
         let half = cornerHitSize / 2
         switch button {
-        case .pause:
+        case .boost:
             return CGPoint(x: cornerInset + half, y: cornerTop + half)
         case .hint:
             return CGPoint(x: size.width - cornerInset - half, y: cornerTop + half)
-        case .purge:
+        case .pause:
             return CGPoint(x: cornerInset + half, y: size.height - cornerBottom - half)
-        case .boost:
+        case .purge:
             return CGPoint(x: size.width - cornerInset - half, y: size.height - cornerBottom - half)
         }
     }
@@ -344,9 +344,9 @@ private struct TutorialButtonCallout: View {
     private func labelCenter(from buttonCenter: CGPoint) -> CGPoint {
         let offset: CGFloat = 62
         switch button {
-        case .pause, .purge:
+        case .boost, .pause:
             return CGPoint(x: buttonCenter.x + offset, y: buttonCenter.y)
-        case .hint, .boost:
+        case .hint, .purge:
             return CGPoint(x: buttonCenter.x - offset, y: buttonCenter.y)
         }
     }

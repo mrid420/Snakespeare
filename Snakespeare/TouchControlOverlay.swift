@@ -56,7 +56,7 @@ final class TouchControlView: UIView {
     private let doubleTapWindow: TimeInterval = 0.28
     /// Top strip for word slots + corner controls. Hits here are left for SwiftUI.
     private let hudPassthroughHeight: CGFloat = 110
-    /// Bottom band for purge / score / boost.
+    /// Bottom band for pause / score / purge.
     private let bottomPassthroughHeight: CGFloat = 110
     /// Left/right columns for the four pinned corner buttons.
     private let cornerPassthroughWidth: CGFloat = 96

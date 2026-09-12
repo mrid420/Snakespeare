@@ -35,7 +35,7 @@ enum AdUnlock: String, Identifiable {
         case .extraPurges:
             "Watch an ad to unlock 3 more purges for this run."
         case .extraTimeAttackHints:
-            "Watch an ad to unlock more Time Attack hints for this run."
+            "Watch an ad to unlock another Time Attack hint. Two hints are free each run."
         case .extraTime:
             "Watch an ad to add \(Int(TierRules.timeAttackAdBonusSeconds)) seconds. You can do this \(TierRules.timeAttackAdBonusesPerRun) times per run."
         case .classicRevive:

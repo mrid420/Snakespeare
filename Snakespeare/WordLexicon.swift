@@ -191,32 +191,52 @@ final class WordLexicon {
         return results
     }
 
-    /// A long playable completion of `prefix`, strictly at least `minLength`. Nil when nothing longer exists.
-    func longestPlayableCompletion(after prefix: [Character], minLength: Int, maxLength: Int) -> [Character]? {
+    /// A short, everyday playable completion of `prefix` in `minLength...maxLength`.
+    /// Prefers common three-letter words, then shorter words. Nil when none exist.
+    func easiestPlayableCompletion(after prefix: [Character], minLength: Int, maxLength: Int) -> [Character]? {
         guard minLength <= maxLength, let start = node(after: prefix[...]) else { return nil }
+        var found: [[Character]] = []
+        collectPlayable(
+            from: start,
+            soFar: prefix,
+            minLength: minLength,
+            maxLength: maxLength,
+            into: &found
+        )
+        return found.min { easeRank($0) < easeRank($1) }
+    }
 
-        var node = start
-        var word = prefix
-        while word.count < maxLength {
-            let options = node.children.compactMap { letter, child -> (Character, Node)? in
-                canReachPlayableWord(word + [letter], minLength: minLength, maxLength: maxLength)
-                    ? (letter, child)
-                    : nil
-            }
-            guard !options.isEmpty else { break }
-            let growing = options.filter { letter, _ in
-                canReachPlayableWord(word + [letter], minLength: max(minLength, word.count + 2), maxLength: maxLength)
-            }
-            let pick = (growing.isEmpty ? options : growing).randomElement() ?? options[0]
-            word.append(pick.0)
-            node = pick.1
+    private func collectPlayable(
+        from node: Node,
+        soFar: [Character],
+        minLength: Int,
+        maxLength: Int,
+        into found: inout [[Character]],
+        limit: Int = 64
+    ) {
+        if found.count >= limit { return }
+        if soFar.count > maxLength { return }
+        if soFar.count >= minLength, node.isTerminal, isPlayableWord(soFar) {
+            found.append(soFar)
         }
+        if soFar.count >= maxLength { return }
+        for (letter, child) in node.children {
+            collectPlayable(
+                from: child,
+                soFar: soFar + [letter],
+                minLength: minLength,
+                maxLength: maxLength,
+                into: &found,
+                limit: limit
+            )
+            if found.count >= limit { return }
+        }
+    }
 
-        while word.count >= minLength {
-            if isPlayableWord(word) { return word }
-            word.removeLast()
-        }
-        return nil
+    /// Common 3-letter words first, then shorter words, then more distinct letters.
+    private func easeRank(_ word: [Character]) -> (Int, Int, Int) {
+        let common3 = (word.count == 3 && Self.commonThreeLetterWords.contains(String(word))) ? 0 : 1
+        return (common3, word.count, -Set(word).count)
     }
 
     private func randomCompletion(from start: Node, soFar: [Character], minLength: Int, maxLength: Int) -> [Character]? {

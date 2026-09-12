@@ -51,9 +51,6 @@ struct WordSnakeView: View {
     @State private var isPurgeStrobing = false
     @State private var purgeStrobeTask: Task<Void, Never>?
     @State private var tutorialEatCoachTask: Task<Void, Never>?
-    @State private var timeAttackComboLine: String?
-    /// Real Time Attack: live combo/purge banner is off until Hint is tapped.
-    @State private var timeAttackHintArmed = false
     /// 0 at rest (half opacity), 1 while a correct Daily pickup is lighting the score.
     @State private var scorePulse: CGFloat = 0
     @State private var scorePulseTask: Task<Void, Never>?
@@ -106,11 +103,7 @@ struct WordSnakeView: View {
     }
 
     private var tutorialBannerText: String? {
-        if let visibleHint { return visibleHint }
-        if engine.mode == .timeAttack, timeAttackHintArmed {
-            return timeAttackComboLine
-        }
-        return nil
+        visibleHint
     }
 
     init(
@@ -213,6 +206,8 @@ struct WordSnakeView: View {
     private let hintWorldRate: CGFloat = 0.2
     /// AVAudioPlayer’s floor; pitch drops with it so the track kneels with the snake.
     private let hintMusicRate: Float = 0.5
+    /// AVAudioPlayer’s ceiling; pitch rises with a boost the same way a hint drags it down.
+    private let boostMusicRate: Float = 2
     /// Shared inset so top corners line up with bottom corners.
     private let cornerInset: CGFloat = 10
     private let cornerTop: CGFloat = 54
@@ -314,12 +309,6 @@ struct WordSnakeView: View {
             }
             .onChange(of: engine.isTimeUp) { _, up in
                 if up, continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
-            }
-            .onChange(of: engine.displayedLetters) { _, _ in
-                refreshTimeAttackComboIfPlaying()
-            }
-            .onChange(of: engine.wordsScored) { _, _ in
-                refreshTimeAttackComboIfPlaying()
             }
     }
 
@@ -454,7 +443,7 @@ struct WordSnakeView: View {
 
             VStack {
                 HStack(spacing: 0) {
-                    pauseButton
+                    boostButton
                     Spacer(minLength: 0)
                     if engine.mode == .timeAttack, !engine.hasWon {
                         TimelineView(.animation(paused: isPaused || tutorialHoldsWorld)) { _ in
@@ -479,9 +468,9 @@ struct WordSnakeView: View {
                             .allowsHitTesting(false)
                     }
                     HStack(spacing: 0) {
-                        purgeButton
+                        pauseButton
                         Spacer(minLength: 0)
-                        boostButton
+                        purgeButton
                     }
                 }
             }
@@ -564,7 +553,10 @@ struct WordSnakeView: View {
     }
 
     private var purgeButton: some View {
-        Button(action: requestPurge) {
+        Button(action: {
+            music.playEffect(.purge)
+            requestPurge()
+        }) {
             cornerIcon("puke")
         }
         .buttonStyle(.plain)
@@ -581,7 +573,10 @@ struct WordSnakeView: View {
     }
 
     private var hintButton: some View {
-        Button(action: showHint) {
+        Button(action: {
+            music.playEffect(.hint)
+            showHint()
+        }) {
             cornerIcon(hintIconOn ? "hint on" : "hint off")
                 .animation(nil, value: hintIconOn)
         }
@@ -592,17 +587,11 @@ struct WordSnakeView: View {
     }
 
     private var hintButtonLit: Bool {
-        if engine.mode == .timeAttack {
-            return hintButtonEnabled || timeAttackHintArmed
-        }
         if engine.mode == .classic { return false }
         return hintButtonEnabled || (visibleHint != nil && !hintIsCoach)
     }
 
     private var hintIconOn: Bool {
-        if engine.mode == .timeAttack {
-            return timeAttackHintArmed
-        }
         if engine.mode == .classic { return false }
         return visibleHint != nil && !hintIsCoach
     }
@@ -763,7 +752,12 @@ struct WordSnakeView: View {
     }
 
     private var pauseButton: some View {
-        Button(action: togglePause) {
+        Button(action: {
+            if !isPaused {
+                music.playEffect(.pause)
+            }
+            togglePause()
+        }) {
             cornerIcon(isPaused ? "play" : "pause")
         }
         .buttonStyle(.plain)
@@ -829,11 +823,11 @@ struct WordSnakeView: View {
     private var hintButtonEnabled: Bool {
         guard isPlaying, !isPaused, !tutorialIntroActive else { return false }
         if engine.mode == .classic { return false }
-        if engine.mode == .timeAttack { return true }
         if isTutorial {
             return visibleHint == nil || hintIsCoach
         }
         guard visibleHint == nil else { return false }
+        if engine.mode == .timeAttack { return true }
         if hintsUsedThisRun < TierRules.textHintsPerGame { return true }
         if letterHintsAllowed {
             return engine.revealedSlots.count < engine.word.count
@@ -848,9 +842,14 @@ struct WordSnakeView: View {
     private func requestBoost() {
         guard isPlaying, !isPaused, !tutorialIntroActive else { return }
         guard engine.tryBoost() else { return }
+        music.setPlaybackRate(boostMusicRate)
         brakeMusicTask?.cancel()
-        brakeMusicTask = nil
-        syncMusicRate()
+        brakeMusicTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            brakeMusicTask = nil
+            syncMusicRate()
+        }
     }
 
     private func requestBrake() {
@@ -867,13 +866,17 @@ struct WordSnakeView: View {
     }
 
     private var isShowingTextHint: Bool {
-        visibleHint != nil && !hintIsCoach && hintsUsedThisRun <= TierRules.textHintsPerGame
+        visibleHint != nil && !hintIsCoach && (
+            engine.mode == .timeAttack || hintsUsedThisRun <= TierRules.textHintsPerGame
+        )
     }
 
     private func syncMusicRate() {
         guard isPlaying, !isPaused else { return }
         if isShowingTextHint || engine.isBraking {
             music.setPlaybackRate(hintMusicRate)
+        } else if engine.isBoosting {
+            music.setPlaybackRate(boostMusicRate)
         } else {
             music.setPlaybackRate(1)
         }
@@ -889,9 +892,7 @@ struct WordSnakeView: View {
             return
         }
         if engine.tryPurge() {
-            if engine.mode == .timeAttack {
-                refreshTimeAttackCombo()
-            } else if isTutorial {
+            if isTutorial, engine.mode != .timeAttack {
                 tutorialEatCoachTask?.cancel()
                 withAnimation(.easeOut(duration: 0.6)) {
                     visibleHint = nil
@@ -943,7 +944,6 @@ struct WordSnakeView: View {
         extraPurgesUnlocked = false
         extraTimeAttackHintsUnlocked = false
         timeAttackContinuesUsed = 0
-        timeAttackHintArmed = false
         runScoreSaved = false
         scorePulseTask?.cancel()
         scorePulseTask = nil
@@ -972,15 +972,9 @@ struct WordSnakeView: View {
             tutorialCalloutButtons = []
             purgeStrobePulse = 1
             tutorialEatCoachTask?.cancel()
-            timeAttackComboLine = nil
-            if engine.mode == .timeAttack {
-                refreshTimeAttackCombo()
-            }
         } else if engine.mode == .timeAttack {
             engine.reset(to: nil, mode: .timeAttack)
             scoreTracker.reset(wordLength: 0)
-            timeAttackComboLine = nil
-            refreshTimeAttackCombo()
         } else if engine.mode == .classic {
             engine.reset(to: nil, mode: .classic)
             scoreTracker.reset(wordLength: 0)
@@ -994,6 +988,7 @@ struct WordSnakeView: View {
             scoreTracker.reset(wordLength: engine.word.count)
         }
         wireScoreTracking()
+        music.resetEatCycle()
         music.play()
     }
 
@@ -1019,10 +1014,10 @@ struct WordSnakeView: View {
             if isTutorial { return }
             if engine.mode == .timeAttack {
                 scoreTracker.recordWord(word)
-                Task { @MainActor in
-                    refreshTimeAttackCombo()
-                }
             }
+        }
+        engine.onLetterEaten = { [music] in
+            music.playEat(classic: engine.mode == .classic)
         }
     }
 
@@ -1032,9 +1027,6 @@ struct WordSnakeView: View {
         if isTimeAttackTutorial {
             if !isCorrect {
                 strobePurgeButton()
-            }
-            if tutorialPhase == .playing {
-                refreshTimeAttackCombo()
             }
             return
         }
@@ -1186,23 +1178,7 @@ struct WordSnakeView: View {
     private func showHint() {
         guard isPlaying, !tutorialIntroActive else { return }
         if engine.mode == .timeAttack {
-            if !timeAttackHintArmed, !isTutorial {
-                let freeHintsLeft = proStore.isPro
-                    || extraTimeAttackHintsUnlocked
-                    || hintsUsedThisRun < TierRules.freeTimeAttackHints
-                if !freeHintsLeft {
-                    presentAdUnlock(.extraTimeAttackHints)
-                    return
-                }
-            }
-            timeAttackHintArmed.toggle()
-            if timeAttackHintArmed {
-                if !isTutorial {
-                    hintsUsedThisRun += 1
-                    scoreTracker.recordHint()
-                }
-                refreshTimeAttackCombo()
-            }
+            showTimeAttackHint()
             return
         }
         if !isTutorial {
@@ -1237,9 +1213,57 @@ struct WordSnakeView: View {
         scoreTracker.recordHint()
 
         if isTextHint {
-            engine.timeScale = hintWorldRate
-            music.setPlaybackRate(hintMusicRate)
+            beginTimedHint()
+        } else {
+            hintRemaining = hintHold
+            hintDeadline = Date().addingTimeInterval(hintHold)
+            hintTask?.cancel()
+            if isPaused {
+                freezeHintClock()
+            } else {
+                hintTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(hintHold))
+                    guard !Task.isCancelled else { return }
+                    endHint()
+                }
+            }
         }
+    }
+
+    private func showTimeAttackHint() {
+        if isTutorial {
+            guard visibleHint == nil || hintIsCoach else { return }
+        } else {
+            guard visibleHint == nil else { return }
+            let freeHintsLeft = proStore.isPro
+                || extraTimeAttackHintsUnlocked
+                || hintsUsedThisRun < TierRules.freeTimeAttackHints
+            if !freeHintsLeft {
+                presentAdUnlock(.extraTimeAttackHints)
+                return
+            }
+        }
+        let line: String
+        if engine.timeAttackTutorialNeedsPurge {
+            line = Self.tutorialTimeAttackPurgeCoach
+        } else if let hint = engine.timeAttackTutorialHintLine {
+            line = hint
+        } else {
+            return
+        }
+        if !isTutorial {
+            hintsUsedThisRun += 1
+            scoreTracker.recordHint()
+        }
+        visibleHint = line
+        hintIsCoach = false
+        beginTimedHint()
+    }
+
+    /// Slow-mo + banner hold, same clock Daily uses for text clues.
+    private func beginTimedHint() {
+        engine.timeScale = hintWorldRate
+        music.setPlaybackRate(hintMusicRate)
         hintRemaining = hintHold
         hintDeadline = Date().addingTimeInterval(hintHold)
         hintTask?.cancel()
@@ -1289,38 +1313,9 @@ struct WordSnakeView: View {
 
     private func showTutorialHint() {
         tutorialEatCoachTask?.cancel()
-        hintTask?.cancel()
-        hintTask = nil
         hintIsCoach = false
         visibleHint = "Name of the Game"
-        engine.timeScale = hintWorldRate
-        music.setPlaybackRate(hintMusicRate)
-        hintRemaining = hintHold
-        hintDeadline = Date().addingTimeInterval(hintHold)
-        if isPaused {
-            freezeHintClock()
-        } else {
-            hintTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(hintHold))
-                guard !Task.isCancelled else { return }
-                endHint()
-            }
-        }
-    }
-
-    private func refreshTimeAttackComboIfPlaying() {
-        if isTutorial, tutorialPhase != .playing { return }
-        refreshTimeAttackCombo()
-    }
-
-    private func refreshTimeAttackCombo() {
-        guard engine.mode == .timeAttack else { return }
-        let line = engine.timeAttackTutorialNeedsPurge
-            ? Self.tutorialTimeAttackPurgeCoach
-            : engine.timeAttackTutorialHintLine
-        withAnimation(.easeInOut(duration: 0.35)) {
-            timeAttackComboLine = line
-        }
+        beginTimedHint()
     }
 
     private func showTutorialCoach(_ message: String) {
@@ -1488,7 +1483,6 @@ struct WordSnakeView: View {
             try? await Task.sleep(for: .seconds(1.0))
             guard !Task.isCancelled, isPlaying else { return }
             if isTimeAttackTutorial {
-                refreshTimeAttackCombo()
                 return
             }
             if isClassicTutorial {

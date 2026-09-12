@@ -162,8 +162,14 @@ struct GameOverScoreCopy: View {
     static let epitaphFontSize: CGFloat = 24
 
     @State private var revealedCount = 0
+    @State private var lineWidth: CGFloat = 0
 
     private var banner: String { didWin ? "Victory!" : "Vanquished." }
+
+    /// Full epitaph with wrap points already baked in, so typing cannot reshuffle lines.
+    private var lockedEpitaph: String {
+        EpitaphTypeset.wrap(epitaph, font: epitaphUIFont, width: lineWidth)
+    }
 
     /// Win banner holds the slot so score and epitaph sit in the same place on a loss.
     private var victorySize: CGFloat { Self.victoryFontSize * scale }
@@ -174,8 +180,8 @@ struct GameOverScoreCopy: View {
     private var epitaphSize: CGFloat { Self.epitaphFontSize * scale }
 
     private var visibleEpitaph: String {
-        guard typesEpitaph else { return epitaph }
-        return String(Array(epitaph).prefix(revealedCount))
+        guard typesEpitaph else { return lockedEpitaph }
+        return String(Array(lockedEpitaph).prefix(revealedCount))
     }
 
     var body: some View {
@@ -189,10 +195,18 @@ struct GameOverScoreCopy: View {
             )
             epitaphSlot
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { geo in
+                Color.clear.preference(key: EpitaphLineWidthKey.self, value: geo.size.width)
+            }
+        }
+        .onPreferenceChange(EpitaphLineWidthKey.self) { lineWidth = $0 }
         if typesEpitaph {
-            copy.task(id: epitaph) {
+            copy.task(id: "\(Int(lineWidth.rounded()))|\(lockedEpitaph)") {
                 revealedCount = 0
-                let characters = Array(epitaph)
+                guard lineWidth > 1 else { return }
+                let characters = Array(lockedEpitaph)
                 guard !characters.isEmpty else { return }
                 for count in 1...characters.count {
                     try? await Task.sleep(for: .milliseconds(42))
@@ -236,7 +250,7 @@ struct GameOverScoreCopy: View {
         if typesEpitaph {
             ZStack(alignment: .topLeading) {
                 HaloedText(
-                    text: epitaph,
+                    text: lockedEpitaph,
                     font: .custom("HelveticaNeue-Bold", size: epitaphSize),
                     uiFont: epitaphUIFont,
                     scale: scale
@@ -268,6 +282,47 @@ struct GameOverScoreCopy: View {
     private var epitaphUIFont: UIFont {
         UIFont(name: "HelveticaNeue-Bold", size: epitaphSize)
             ?? .systemFont(ofSize: epitaphSize, weight: .bold)
+    }
+}
+
+/// Assigns each word to a line from the finished epitaph and the real text width.
+enum EpitaphTypeset {
+    static func wrap(_ text: String, font: UIFont, width: CGFloat) -> String {
+        guard width > 1 else { return text }
+        let limit = max(width - 2, 1)
+        return text
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { wrapParagraph(String($0), font: font, width: limit) }
+            .joined(separator: "\n")
+    }
+
+    private static func wrapParagraph(_ paragraph: String, font: UIFont, width: CGFloat) -> String {
+        let words = paragraph.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return "" }
+        var lines: [String] = []
+        var current = ""
+        for word in words {
+            let next = current.isEmpty ? word : current + " " + word
+            if current.isEmpty || measure(next, font: font) <= width {
+                current = next
+            } else {
+                lines.append(current)
+                current = word
+            }
+        }
+        if !current.isEmpty { lines.append(current) }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func measure(_ string: String, font: UIFont) -> CGFloat {
+        ceil((string as NSString).size(withAttributes: [.font: font]).width)
+    }
+}
+
+private struct EpitaphLineWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

@@ -84,10 +84,10 @@ enum PlayfieldRenderer {
         let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -80, dy: -80)
         var resolved: [Int: GraphicsContext.ResolvedText] = [:]
 
-        for (index, floater) in floaters.enumerated() {
-            guard !floater.isCollected else { continue }
-            guard isVisible(index) else { continue }
-            guard visible.contains(floater.position) else { continue }
+        func drawFloater(index: Int, floater: WordSnakeEngine.Floater) {
+            guard !floater.isCollected else { return }
+            guard isVisible(index) else { return }
+            guard visible.contains(floater.position) else { return }
             let sizeKey = Int(floater.fontSize.rounded())
             let cacheKey = sizeKey &* 64 &+ Int(floater.character.asciiValue ?? 0)
             let text: GraphicsContext.ResolvedText
@@ -103,7 +103,7 @@ enum PlayfieldRenderer {
                 resolved[cacheKey] = text
             }
 
-            let pop = scaleForIndex(index)
+            let pop = scaleForIndex(index) * floater.visualScale
             var layer = context
             layer.opacity = Double(floater.opacity) * Double(min(1, pop * 1.4))
             layer.translateBy(x: floater.position.x, y: floater.position.y)
@@ -112,6 +112,13 @@ enum PlayfieldRenderer {
                 layer.scaleBy(x: pop, y: pop)
             }
             layer.draw(text, at: .zero, anchor: .center)
+        }
+
+        for (index, floater) in floaters.enumerated() where !floater.isIngesting {
+            drawFloater(index: index, floater: floater)
+        }
+        for (index, floater) in floaters.enumerated() where floater.isIngesting {
+            drawFloater(index: index, floater: floater)
         }
     }
 
