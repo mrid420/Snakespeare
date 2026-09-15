@@ -7,7 +7,7 @@ import RevenueCat
 
 enum RevenueCatConfig {
     /// Public iOS SDK key from RevenueCat → Project settings → API keys (`appl_...`).
-    static let apiKey = "test_hqscYLekMtHIVjlTacBejZLAbNm"
+    static let apiKey = "appl_HqmicwxrOUdbTgXgXejhCbLhpNX"
     /// Entitlement identifier in the RevenueCat dashboard.
     static let entitlementID = "pro"
 

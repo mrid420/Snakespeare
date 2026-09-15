@@ -15,6 +15,8 @@ final class GameMusicPlayer {
         case purge = "Purge"
         case gameStart = "gamestart"
         case die = "die"
+        case win = "win"
+        case winFireworks = "win_fireworks"
     }
 
     private static let eatClips = ["E1", "E2", "E3", "E4", "E5", "E6", "E7.1"]

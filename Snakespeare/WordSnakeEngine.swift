@@ -417,6 +417,10 @@ final class WordSnakeEngine {
     @ObservationIgnored
     var onLetterEaten: (() -> Void)?
 
+    /// Called once per win-screen firework burst.
+    @ObservationIgnored
+    var onFireworkBurst: (() -> Void)?
+
     /// Time Attack: a dictionary word just left the chain.
     @ObservationIgnored
     var onWordScored: ((String) -> Void)?
@@ -2512,6 +2516,7 @@ final class WordSnakeEngine {
                 )
             )
         }
+        onFireworkBurst?()
     }
 
     /// Letters currently on the win snake; fall back to the puzzle or last scored word.

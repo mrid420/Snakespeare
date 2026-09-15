@@ -75,7 +75,7 @@ struct WordSnakeView: View {
         case playing
     }
 
-    private static let tutorialGuideCoach = "Use thy finger to guide thy snake"
+    private static let tutorialGuideCoach = "Slide thy finger to guide thy snake"
     private static let tutorialEatCoach = "Eat the correct letters"
     private static let tutorialPurgeCoach = "Eat a correct to purge the incorrect"
     private static let tutorialTimeAttackPurgeCoach = "purge incorrect letters"
@@ -741,6 +741,7 @@ struct WordSnakeView: View {
 
     private func playWinReveal() {
         guard !OverlayDebug.pinWinMenu else { return }
+        music.playEffect(.win)
         winFlashTask?.cancel()
         var hit = Transaction()
         hit.disablesAnimations = true
@@ -1025,6 +1026,10 @@ struct WordSnakeView: View {
         }
         engine.onLetterEaten = { [music] in
             music.playEat(classic: engine.mode == .classic)
+        }
+        engine.onFireworkBurst = { [music] in
+            if OverlayDebug.pinWinMenu { return }
+            music.playEffect(.winFireworks)
         }
     }
 
