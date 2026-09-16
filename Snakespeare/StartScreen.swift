@@ -87,26 +87,30 @@ struct StartScreen: View {
                 Color.canvasBlack
                     .ignoresSafeArea()
 
-                StartScreenGrid()
-                    .ignoresSafeArea()
+                if session.showScore.wrappedValue {
+                    ScoreMenuColumn(onBack: { session.showScore.wrappedValue = false })
+                } else {
+                    StartScreenGrid()
+                        .ignoresSafeArea()
 
-                if !session.isShowingRulesDetail {
-                    CurvedTitleMarquee(
-                        layers: [
-                            MarqueeLayer(verticalOffset: marquee5Offset, fontSize: marquee5FontSize),
-                            MarqueeLayer(verticalOffset: marquee4Offset, fontSize: marquee4FontSize),
-                            MarqueeLayer(verticalOffset: marquee3Offset, fontSize: marquee3FontSize),
-                            MarqueeLayer(verticalOffset: marquee2Offset, fontSize: marquee2FontSize),
-                            MarqueeLayer(verticalOffset: 0, fontSize: marquee1FontSize),
-                        ],
-                        isPaused: session.marqueePaused
-                    )
-                    .ignoresSafeArea()
-                }
+                    if !session.hidesStartArt {
+                        CurvedTitleMarquee(
+                            layers: [
+                                MarqueeLayer(verticalOffset: marquee5Offset, fontSize: marquee5FontSize),
+                                MarqueeLayer(verticalOffset: marquee4Offset, fontSize: marquee4FontSize),
+                                MarqueeLayer(verticalOffset: marquee3Offset, fontSize: marquee3FontSize),
+                                MarqueeLayer(verticalOffset: marquee2Offset, fontSize: marquee2FontSize),
+                                MarqueeLayer(verticalOffset: 0, fontSize: marquee1FontSize),
+                            ],
+                            isPaused: session.marqueePaused
+                        )
+                        .ignoresSafeArea()
+                    }
 
-                VStack {
-                    Spacer()
-                    StartScreenMenu(session: session)
+                    VStack {
+                        Spacer()
+                        StartScreenMenu(session: session)
+                    }
                 }
             }
         }

@@ -1329,6 +1329,9 @@ final class WordSnakeEngine {
         if OverlayDebug.pinWinMenu {
             pinVictoryParadeForPreview()
         }
+        if OverlayDebug.pinLossMenu {
+            pinDefeatForPreview()
+        }
     }
 
     /// Play modes follow the settings slider. Tutorials stay at `SnakeSpeed.tutorial`.
@@ -1336,6 +1339,43 @@ final class WordSnakeEngine {
         guard !isTutorial else { return }
         let next = min(max(value.rounded(), SnakeSpeed.minimum), SnakeSpeed.maximum)
         cruiseSpeed = next
+    }
+
+    /// Debug: a Daily loss with the game-over overlay over the shattered field.
+    func pinDefeatForPreview(word: [Character] = Array("snakespeare")) {
+        guard viewportSize != .zero else { return }
+        guard mode == .dailyWord else { return }
+        if isDead, self.word == word { return }
+
+        self.word = word
+        swallowing = []
+        let kept = Array(word.prefix(4))
+        body = kept.enumerated().map { slot, character in
+            BodyLetter(
+                character: character,
+                slot: slot,
+                width: Self.width(of: character, in: font),
+                offset: 0,
+                bulge: 1,
+                emergence: 1,
+                opacity: LetterMatch.placed.opacity,
+                opacityHold: 0,
+                departure: nil
+            )
+        }
+        revealedSlots = Set(kept.indices)
+        hasWon = false
+        desiredHeading = nil
+        fillTrailBehindHead()
+        layoutGlyphs()
+        updateCamera()
+        die(
+            epitaph: GameOverCopy.line(
+                collectedBeyondSeed: max(0, kept.count - seedLength),
+                snakeLetters: kept.count,
+                remaining: word.count - kept.count
+            )
+        )
     }
 
     /// Debug: full word on the chain, win overlay up, S-slither under it.

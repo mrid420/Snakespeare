@@ -29,6 +29,32 @@ final class ProStore {
         }
     }
 
+    /// Ties RevenueCat to the same Sign in with Apple user as Score → connect.
+    func syncIdentity(appleUserID: String?) async {
+        guard Purchases.isConfigured else { return }
+        startListeningIfPossible()
+        let wanted = appleUserID.map(Self.revenueCatAppUserID(forAppleUserID:))
+        do {
+            if let wanted {
+                if Purchases.shared.appUserID != wanted {
+                    let (info, _) = try await Purchases.shared.logIn(wanted)
+                    apply(info)
+                }
+            } else if !Purchases.shared.isAnonymous {
+                let info = try await Purchases.shared.logOut()
+                apply(info)
+            }
+        } catch {
+            #if DEBUG
+            print("Snakespeare: RevenueCat identity sync failed: \(error)")
+            #endif
+        }
+    }
+
+    private static func revenueCatAppUserID(forAppleUserID id: String) -> String {
+        "apple_\(id)"
+    }
+
     func presentNotice(_ message: String) {
         restoreMessage = message
     }

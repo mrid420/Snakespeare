@@ -86,8 +86,12 @@ final class TouchControlView: UIView {
             if point.y < hudPassthroughHeight {
                 return nil
             }
-            if point.y > bounds.height - bottomPassthroughHeight, inCornerColumn {
-                return nil
+            if point.y > bounds.height - bottomPassthroughHeight {
+                let scoreHalf: CGFloat = 88
+                let inScore = abs(point.x - bounds.midX) < scoreHalf
+                if inCornerColumn || inScore {
+                    return nil
+                }
             }
         }
         return super.hitTest(point, with: event)

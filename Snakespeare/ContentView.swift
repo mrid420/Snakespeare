@@ -26,20 +26,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if OverlayDebug.pinWinMenu {
+            if OverlayDebug.pinWinMenu || OverlayDebug.pinLossMenu {
                 WordSnakeView(mode: .dailyWord, startingWord: Array("snakespeare")) {}
-            } else if OverlayDebug.pinLossMenu {
-                Color.canvasBlack
-                    .ignoresSafeArea()
-                GameOverOverlay(
-                    epitaph: "Alas, poor snake!\nYet fortune favors those\nwho play again.",
-                    didWin: false,
-                    score: 699,
-                    onPlayAgain: {},
-                    onHome: {},
-                    onSettings: {},
-                    onShare: {}
-                )
             } else if hasStarted {
                 WordSnakeView(mode: runMode, startingWord: runWord, isTutorial: isTutorial) {
                     hasStarted = false
@@ -66,6 +54,11 @@ struct ContentView: View {
         .task {
             guard !PreviewHost.isActive else { return }
             await appleAccount.restoreSession()
+            await proStore.syncIdentity(appleUserID: appleAccount.userID)
+        }
+        .onChange(of: appleAccount.userID) { _, userID in
+            guard !PreviewHost.isActive else { return }
+            Task { await proStore.syncIdentity(appleUserID: userID) }
         }
         .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)

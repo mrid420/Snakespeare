@@ -38,6 +38,10 @@ struct StartScreenSession {
         if case .rulesDetail = tutorialMenu.wrappedValue { return true }
         return false
     }
+
+    var hidesStartArt: Bool {
+        showScore.wrappedValue || isShowingRulesDetail
+    }
 }
 
 /// Same graph-paper dots as the playfield.
@@ -87,10 +91,6 @@ struct StartScreenMenu: View {
                     SettingsMenuColumn(
                         onBack: { session.showSettings.wrappedValue = false }
                     )
-                } else if session.showScore.wrappedValue {
-                    ScoreMenuColumn(
-                        onBack: { session.showScore.wrappedValue = false }
-                    )
                 } else if session.showModes.wrappedValue {
                     menuItem("daily") { session.onPlay(.dailyWord) }
                     menuItem("classic") { session.onPlay(.classic) }
@@ -125,9 +125,7 @@ struct StartScreenMenu: View {
                         menuItem("score") { session.showScore.wrappedValue = true }
                         menuItem("tutorial") { session.tutorialMenu.wrappedValue = .kinds }
                         menuItem("settings") { session.showSettings.wrappedValue = true }
-                        if !session.isPro {
-                            menuItem("go pro", action: session.onGoPro)
-                        }
+                        menuItem(session.isPro ? "pro" : "go pro", action: session.onGoPro)
                     }
                 }
             }

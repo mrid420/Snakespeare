@@ -14,10 +14,13 @@ enum OverlayDebug {
 
 struct PauseMenuOverlay: View {
     var showsSettings: Bool = false
+    var showsScore: Bool = false
     var playMode: GameMode = .dailyWord
     var isTutorial: Bool = false
     var onResume: () -> Void
     var onHome: () -> Void
+    var onScore: () -> Void = {}
+    var onScoreBack: () -> Void = {}
     var onSettings: () -> Void
     var onSettingsBack: () -> Void = {}
     var onExit: () -> Void
@@ -28,35 +31,40 @@ struct PauseMenuOverlay: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 5) {
-                if showsSettings {
-                    SettingsMenuColumn(
-                        onBack: onSettingsBack,
-                        playMode: playMode,
-                        isTutorial: isTutorial
-                    )
-                } else {
-                    pauseItem("play", action: onResume)
-                    pauseItem("home", action: onHome)
-                    pauseItem("settings", action: onSettings)
-                    pauseItem("exit", action: onExit)
+            if showsScore {
+                ScoreMenuColumn(onBack: onScoreBack)
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    if showsSettings {
+                        SettingsMenuColumn(
+                            onBack: onSettingsBack,
+                            playMode: playMode,
+                            isTutorial: isTutorial
+                        )
+                    } else {
+                        pauseItem("play", action: onResume)
+                        pauseItem("home", action: onHome)
+                        pauseItem("score", action: onScore)
+                        pauseItem("settings", action: onSettings)
+                        pauseItem("exit", action: onExit)
+                    }
                 }
-            }
-            .background {
-                GeometryReader { geo in
-                    let leftGap = geo.frame(in: .global).minX
-                    Rectangle()
-                        .fill(Color.black)
-                        .padding(.trailing, -36)
-                        .padding(.vertical, -12)
-                        .padding(.leading, -leftGap)
+                .background {
+                    GeometryReader { geo in
+                        let leftGap = geo.frame(in: .global).minX
+                        Rectangle()
+                            .fill(Color.black)
+                            .padding(.trailing, -36)
+                            .padding(.vertical, -12)
+                            .padding(.leading, -leftGap)
+                    }
                 }
+                .padding(.leading, 24)
+                .padding(.bottom, 40 + PauseMenuOverlay.windowBottomSafeArea)
             }
-            .padding(.leading, 24)
-            .padding(.bottom, 40 + PauseMenuOverlay.windowBottomSafeArea)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Paused")
+        .accessibilityLabel(showsScore ? "Leaderboard" : "Paused")
     }
 
     private func pauseItem(_ title: String, action: @escaping () -> Void) -> some View {

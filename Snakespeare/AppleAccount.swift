@@ -49,6 +49,7 @@ final class AppleAccount {
             case .authorized:
                 userID = id
                 displayName = UserDefaults.standard.string(forKey: Self.nameKey) ?? Self.fallbackName
+                await resolveDisplayNameIfNeeded()
                 await mergeCareerFromCloud()
             case .revoked, .notFound:
                 clearAppleSession()
@@ -67,6 +68,7 @@ final class AppleAccount {
         do {
             let credential = try await signIn.perform()
             persist(credential)
+            await resolveDisplayNameIfNeeded()
             await mergeCareerFromCloud()
         } catch let error as ASAuthorizationError where error.code == .canceled || error.code == .unknown {
             return
@@ -91,12 +93,34 @@ final class AppleAccount {
         userID = id
         UserDefaults.standard.set(id, forKey: Self.userIDKey)
 
-        if let formatted = Self.formattedName(credential.fullName), !formatted.isEmpty {
-            displayName = formatted
-            UserDefaults.standard.set(formatted, forKey: Self.nameKey)
-        } else if UserDefaults.standard.string(forKey: Self.nameKey) == nil {
+        if let formatted = CareerCloud.formattedPersonName(credential.fullName) {
+            applyDisplayName(formatted)
+        } else if let stored = UserDefaults.standard.string(forKey: Self.nameKey), !Self.isPlaceholder(stored) {
+            displayName = stored
+        } else {
             displayName = Self.fallbackName
         }
+    }
+
+    private func resolveDisplayNameIfNeeded() async {
+        guard isConnected, Self.isPlaceholder(displayName) else { return }
+        if let icloud = await CareerCloud.fetchICloudDisplayName() {
+            applyDisplayName(icloud)
+        }
+    }
+
+    private func applyDisplayName(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Self.isPlaceholder(trimmed) else { return }
+        displayName = trimmed
+        UserDefaults.standard.set(trimmed, forKey: Self.nameKey)
+    }
+
+    private static func isPlaceholder(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let compact = trimmed.filter { !$0.isWhitespace }
+        return compact.compare("AppleID", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
     private func listenForRevocation() {
@@ -133,6 +157,7 @@ final class AppleAccount {
             let saved = try await CareerCloud.replaceScore(merged, appleUserID: userID)
             ScoreStore.setLastPushedCareerScore(saved)
             careerScore = saved
+            await publishLeaderboard(score: saved, appleUserID: userID)
         } catch {
             notice = "Couldn’t sync score with iCloud."
         }
@@ -144,6 +169,7 @@ final class AppleAccount {
             ScoreStore.replaceCareerScore(max(ScoreStore.careerScore, saved))
             ScoreStore.setLastPushedCareerScore(saved)
             careerScore = ScoreStore.careerScore
+            await publishLeaderboard(score: saved, appleUserID: appleUserID)
         } catch {
             #if DEBUG
             print("Snakespeare: career CloudKit push failed: \(error)")
@@ -151,15 +177,26 @@ final class AppleAccount {
         }
     }
 
-    private static func formattedName(_ components: PersonNameComponents?) -> String? {
-        guard let components else { return nil }
-        let given = components.givenName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let family = components.familyName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !given.isEmpty || !family.isEmpty else { return nil }
-        let formatted = PersonNameComponentsFormatter.localizedString(from: components, style: .default)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return formatted.isEmpty ? nil : formatted
+    /// Pushes the signed-in player's total so the public board stays current.
+    func publishLeaderboardIfNeeded() async {
+        guard let userID else { return }
+        await publishLeaderboard(score: careerScore, appleUserID: userID)
     }
+
+    private func publishLeaderboard(score: Int, appleUserID: String) async {
+        do {
+            try await CareerCloud.publishLeaderboard(
+                score: score,
+                appleUserID: appleUserID,
+                displayName: displayName
+            )
+        } catch {
+            #if DEBUG
+            print("Snakespeare: leaderboard CloudKit push failed: \(error)")
+            #endif
+        }
+    }
+
 }
 
 @MainActor
@@ -169,7 +206,7 @@ private final class AppleSignInCoordinator: NSObject, ASAuthorizationControllerD
 
     func perform() async throws -> ASAuthorizationAppleIDCredential {
         let request = ASAuthorizationAppleIDProvider().createRequest()
-        request.requestedScopes = [.fullName]
+        request.requestedScopes = [.fullName, .email]
         let controller = ASAuthorizationController(authorizationRequests: [request])
         controller.delegate = self
         controller.presentationContextProvider = self
@@ -211,16 +248,22 @@ struct ScoreMenuColumn: View {
     var onBack: () -> Void
 
     @Environment(AppleAccount.self) private var account
+    @State private var rows: [CareerCloud.Rank] = []
+
+    private let minRowHeight: CGFloat = 52
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("leaderboard")
+                .font(.custom("HelveticaNeue", size: 34))
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+
+            table
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
             if account.isConnected {
-                Text(account.displayName)
-                    .font(.custom("HelveticaNeue", size: 34))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .accessibilityLabel("Connected as \(account.displayName)")
+                menuItem("log off", action: account.signOut)
             } else {
                 menuItem("connect") {
                     Task { await account.connect() }
@@ -229,17 +272,89 @@ struct ScoreMenuColumn: View {
                 .opacity(account.isConnecting ? 0.45 : 1)
             }
 
-            Text("\(account.careerScore)")
-                .font(.custom("HelveticaNeue", size: 34))
-                .foregroundStyle(.white)
-                .accessibilityLabel("Score \(account.careerScore)")
-
-            if account.isConnected {
-                menuItem("sign out", action: account.signOut)
-            }
-
             menuItem("back", action: onBack)
-                .padding(.top, 8)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 54)
+        .padding(.bottom, 40 + PauseMenuOverlay.windowBottomSafeArea)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            ZStack {
+                Color.canvasBlack
+                    .ignoresSafeArea()
+                StartScreenGrid()
+                    .ignoresSafeArea()
+            }
+        }
+        .task {
+            await load()
+        }
+        .onChange(of: account.isConnected) { _, _ in
+            Task { await load() }
+        }
+        .onChange(of: account.careerScore) { _, _ in
+            rows = mergeLocalPlayer(into: rows)
+        }
+    }
+
+    private var table: some View {
+        GeometryReader { geo in
+            let fitted = max(Int(geo.size.height / minRowHeight), 1)
+            let slotHeight = geo.size.height / CGFloat(fitted)
+            let slotCount = max(fitted, rows.count)
+            let contentHeight = slotHeight * CGFloat(slotCount)
+
+            ScrollView(showsIndicators: false) {
+                ZStack(alignment: .top) {
+                    VStack(spacing: 0) {
+                        ForEach(0..<slotCount, id: \.self) { index in
+                            slot(index: index)
+                                .frame(height: slotHeight)
+                        }
+                    }
+
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 1, height: contentHeight)
+                        .frame(maxWidth: .infinity)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Leaderboard")
+    }
+
+    @ViewBuilder
+    private func slot(index: Int) -> some View {
+        VStack(spacing: 0) {
+            Group {
+                if index < rows.count {
+                    let row = rows[index]
+                    HStack(spacing: 0) {
+                        Text(row.displayName)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                            .padding(.horizontal, 12)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                        Text("\(row.score)")
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                            .padding(.horizontal, 12)
+                    }
+                    .font(.custom("HelveticaNeue", size: 26))
+                    .foregroundStyle(.white)
+                    .accessibilityLabel("\(row.displayName), \(row.score)")
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle()
+                .fill(Color.white)
+                .frame(height: 1)
         }
     }
 
@@ -250,4 +365,39 @@ struct ScoreMenuColumn: View {
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
+
+    private func load() async {
+        rows = mergeLocalPlayer(into: [])
+        await account.publishLeaderboardIfNeeded()
+        let fetched: [CareerCloud.Rank]
+        do {
+            let status = try await CareerCloud.accountStatus()
+            if status == .available {
+                fetched = try await CareerCloud.fetchLeaderboard()
+            } else {
+                fetched = []
+            }
+        } catch {
+            fetched = []
+        }
+        rows = mergeLocalPlayer(into: fetched)
+    }
+
+    private func mergeLocalPlayer(into fetched: [CareerCloud.Rank]) -> [CareerCloud.Rank] {
+        let localID = account.userID ?? Self.localPlayerID
+        let localName = account.isConnected ? account.displayName : "you"
+        var others = fetched.filter { $0.id != localID && $0.id != Self.localPlayerID }
+        others.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+        }
+        let mine = CareerCloud.Rank(
+            id: localID,
+            displayName: localName,
+            score: account.careerScore
+        )
+        return [mine] + others
+    }
+
+    private static let localPlayerID = "local"
 }

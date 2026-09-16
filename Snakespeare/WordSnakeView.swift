@@ -23,6 +23,7 @@ struct WordSnakeView: View {
     @State private var timeAttackContinuesUsed = 0
     @State private var isPaused = false
     @State private var showSettings = false
+    @State private var showScoreboard = false
     /// When the live clue should drop. Frozen into `hintRemaining` while paused.
     @State private var hintDeadline: Date?
     @State private var hintRemaining: TimeInterval?
@@ -58,6 +59,8 @@ struct WordSnakeView: View {
     @State private var winFlashOpacity: CGFloat = 0
     @State private var winFlashPlayed = false
     @State private var winFlashTask: Task<Void, Never>?
+    /// Daily loss: the top word stays starred until this field is tapped.
+    @State private var revealedDailySpoiler = false
     private let letterPopTimes = LetterPopTimes()
     /// White hit, then the rest of the second peels off to the win screen.
     private static let winFlashHit: TimeInterval = 0.12
@@ -248,11 +251,7 @@ struct WordSnakeView: View {
                 } else if engine.isDead {
                     enterDeathSlowdown()
                 } else if engine.hasWon {
-                    endHint()
-                    brakeMusicTask?.cancel()
-                    engine.timeScale = 1
-                    music.setPlaybackRate(1)
-                    music.resume()
+                    enterWinSpeedup()
                 } else {
                     endHint()
                     brakeMusicTask?.cancel()
@@ -265,6 +264,9 @@ struct WordSnakeView: View {
                     if engine.isDead {
                         music.resume()
                         music.setPlaybackRate(hintMusicRate)
+                    } else if engine.hasWon {
+                        music.resume()
+                        music.setPlaybackRate(boostMusicRate)
                     } else if isPlaying, !isPaused {
                         music.resume()
                     }
@@ -310,7 +312,9 @@ struct WordSnakeView: View {
             }
             .onChange(of: engine.isDead) { _, dead in
                 if dead {
-                    music.playEffect(.die)
+                    if !OverlayDebug.pinLossMenu {
+                        music.playEffect(.die)
+                    }
                     if continueOfferTitle == nil { finishRunIfNeeded(didWin: false) }
                 }
             }
@@ -417,7 +421,7 @@ struct WordSnakeView: View {
                             .frame(height: cornerHitSize)
                             .allowsHitTesting(false)
                             .opacity(tutorialShowsSlots ? 1 : 0)
-                    } else if engine.mode != .timeAttack, tutorialShowsSlots {
+                    } else if engine.mode != .timeAttack, tutorialShowsSlots, !showsDailyLossSpoiler {
                         progressBoard
                             .frame(height: cornerHitSize)
                             .allowsHitTesting(false)
@@ -472,7 +476,6 @@ struct WordSnakeView: View {
                         scoreLabel
                             .opacity(engine.isDead ? 0 : 1)
                             .animation(.easeOut(duration: 0.35), value: engine.isDead)
-                            .allowsHitTesting(false)
                     }
                     HStack(spacing: 0) {
                         pauseButton
@@ -525,6 +528,16 @@ struct WordSnakeView: View {
                     .allowsHitTesting(displayedWinFlash < 0.2)
             }
 
+            if showsDailyLossSpoiler {
+                VStack(spacing: 8) {
+                    dailyLossWordField
+                    Spacer()
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, cornerTop)
+                .zIndex(21)
+            }
+
             if displayedWinFlash > 0 {
                 Color.white
                     .ignoresSafeArea()
@@ -533,6 +546,44 @@ struct WordSnakeView: View {
                     .zIndex(20)
             }
         }
+    }
+
+    private var showsDailyLossSpoiler: Bool {
+        engine.mode == .dailyWord && engine.isDead && !engine.hasWon
+    }
+
+    /// Daily loss: asterisks with no boxes, tap once to show the word.
+    private var dailyLossWordField: some View {
+        let letters = engine.word
+        return Button {
+            guard !revealedDailySpoiler else { return }
+            revealedDailySpoiler = true
+        } label: {
+            VStack(spacing: 8) {
+                Text(revealedDailySpoiler ? String(letters) : String(repeating: "*", count: letters.count))
+                    .font(.custom("HelveticaNeue-Medium", size: 19))
+                    .foregroundStyle(.white)
+                    .kerning(revealedDailySpoiler ? 1 : 8)
+                if !revealedDailySpoiler {
+                    Text("Tap to reveal the word")
+                        .font(.custom("HelveticaNeue-Medium", size: 13))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.black)
+                        )
+                        .padding(.horizontal, 20)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(!revealedDailySpoiler)
+        .accessibilityLabel(revealedDailySpoiler ? String(letters) : "Hidden word")
+        .accessibilityHint(revealedDailySpoiler ? "" : "Reveals the daily word")
     }
 
     /// Wordle-style slots: a collected letter lights up the block it belongs to, wherever that is.
@@ -607,21 +658,26 @@ struct WordSnakeView: View {
             .font(.custom("HelveticaNeue-Bold", size: scoreFontSize))
             .monospacedDigit()
             .contentTransition(.numericText())
-        return ZStack {
-            type
-                .foregroundStyle(.white)
-                .blur(radius: 12)
-                .opacity(scorePulse * 0.55)
-            type
-                .foregroundStyle(.white)
-                .blur(radius: 5)
-                .opacity(scorePulse * 0.85)
-            type
-                .foregroundStyle(.white)
-                .opacity(0.5 + 0.5 * scorePulse)
+        return Button(action: openScoreboard) {
+            ZStack {
+                type
+                    .foregroundStyle(.white)
+                    .blur(radius: 12)
+                    .opacity(scorePulse * 0.55)
+                type
+                    .foregroundStyle(.white)
+                    .blur(radius: 5)
+                    .opacity(scorePulse * 0.85)
+                type
+                    .foregroundStyle(.white)
+                    .opacity(0.5 + 0.5 * scorePulse)
+            }
         }
+        .buttonStyle(.plain)
+        .disabled(isTutorial || engine.isDead || engine.hasWon)
         .animation(.easeOut(duration: 0.2), value: displayedScore)
         .accessibilityLabel("Score \(displayedScore)")
+        .accessibilityHint("Opens leaderboard")
     }
 
     private var timeAttackTimeBar: some View {
@@ -700,10 +756,17 @@ struct WordSnakeView: View {
     private var pauseOverlay: some View {
         PauseMenuOverlay(
             showsSettings: showSettings,
+            showsScore: showScoreboard,
             playMode: engine.mode,
             isTutorial: isTutorial,
-            onResume: { showSettings = false; setPaused(false) },
+            onResume: {
+                showSettings = false
+                showScoreboard = false
+                setPaused(false)
+            },
             onHome: goHome,
+            onScore: { showScoreboard = true },
+            onScoreBack: { showScoreboard = false },
             onSettings: { showSettings = true },
             onSettingsBack: { showSettings = false },
             onExit: exitToBackground
@@ -917,6 +980,7 @@ struct WordSnakeView: View {
         finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
         isPaused = false
+        showScoreboard = false
         if !isTutorial {
             daily.rollIfNeeded()
         }
@@ -925,6 +989,7 @@ struct WordSnakeView: View {
 
     private func goHome() {
         showSettings = false
+        showScoreboard = false
         finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
         brakeMusicTask?.cancel()
@@ -944,6 +1009,7 @@ struct WordSnakeView: View {
         brakeMusicTask = nil
         isPaused = false
         showSettings = false
+        showScoreboard = false
         hintsUsedThisRun = 0
         purgesUsedThisRun = 0
         extraHintsUnlocked = false
@@ -959,6 +1025,7 @@ struct WordSnakeView: View {
         winFlashTask = nil
         winFlashOpacity = 0
         winFlashPlayed = false
+        revealedDailySpoiler = false
         letterPopTimes.reset()
         if isTutorial {
             switch engine.mode {
@@ -992,6 +1059,11 @@ struct WordSnakeView: View {
         if OverlayDebug.pinWinMenu {
             engine.reset(to: Array("snakespeare"), mode: .dailyWord)
             engine.pinVictoryParadeForPreview()
+            scoreTracker.reset(wordLength: engine.word.count)
+        }
+        if OverlayDebug.pinLossMenu {
+            engine.reset(to: Array("snakespeare"), mode: .dailyWord)
+            engine.pinDefeatForPreview()
             scoreTracker.reset(wordLength: engine.word.count)
         }
         wireScoreTracking()
@@ -1058,7 +1130,7 @@ struct WordSnakeView: View {
     }
 
     private func finishRunIfNeeded(didWin: Bool) {
-        guard !OverlayDebug.pinWinMenu else { return }
+        guard !OverlayDebug.pinWinMenu, !OverlayDebug.pinLossMenu else { return }
         guard !runScoreSaved else { return }
         runScoreSaved = true
         if isTutorial { return }
@@ -1091,6 +1163,12 @@ struct WordSnakeView: View {
         setPaused(!isPaused)
     }
 
+    private func openScoreboard() {
+        guard !isTutorial, !engine.isDead, !engine.hasWon else { return }
+        showScoreboard = true
+        setPaused(true)
+    }
+
     private func setPaused(_ paused: Bool) {
         guard paused != isPaused else { return }
         guard isPlaying || isPaused else { return }
@@ -1106,6 +1184,7 @@ struct WordSnakeView: View {
             engine.absorbIdle(until: now)
             isPaused = false
             showSettings = false
+            showScoreboard = false
             if isPlaying {
                 music.resume()
                 syncMusicRate()
@@ -1182,6 +1261,7 @@ struct WordSnakeView: View {
     private func resumeAfterContinue(extraTime: TimeInterval = 0) {
         engine.continueRun(extraTime: extraTime)
         isPaused = false
+        showScoreboard = false
         runScoreSaved = false
         music.play()
         syncMusicRate()
@@ -1301,6 +1381,21 @@ struct WordSnakeView: View {
         brakeMusicTask = nil
         engine.timeScale = hintWorldRate
         music.setPlaybackRate(hintMusicRate)
+        music.resume()
+    }
+
+    /// Same rate bump as a boost (AVAudioPlayer’s 2× ceiling); bed keeps playing under the win sting.
+    private func enterWinSpeedup() {
+        hintTask?.cancel()
+        hintTask = nil
+        hintDeadline = nil
+        hintRemaining = nil
+        visibleHint = nil
+        hintIsCoach = false
+        brakeMusicTask?.cancel()
+        brakeMusicTask = nil
+        engine.timeScale = 1
+        music.setPlaybackRate(boostMusicRate)
         music.resume()
     }
 
