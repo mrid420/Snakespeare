@@ -11,7 +11,7 @@ struct StartScreen: View {
     var onTutorial: (GameMode) -> Void
 
     @Environment(ProStore.self) private var proStore
-    @Environment(AppleAccount.self) private var appleAccount
+    @Environment(GameCenter.self) private var gameCenter
     @State private var showPaywall = false
     @State private var showRestoreAlert = false
     @State private var showSettings = false
@@ -38,7 +38,7 @@ struct StartScreen: View {
         showPaywall
             || showRestoreAlert
             || showScore
-            || appleAccount.notice != nil
+            || gameCenter.notice != nil
             || scenePhase != .active
     }
 
@@ -149,18 +149,6 @@ struct StartScreen: View {
         } message: {
             Text(proStore.restoreMessage ?? "")
         }
-        .alert("Account", isPresented: accountNoticePresented) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(appleAccount.notice ?? "")
-        }
-    }
-
-    private var accountNoticePresented: Binding<Bool> {
-        Binding(
-            get: { appleAccount.notice != nil },
-            set: { if !$0 { appleAccount.notice = nil } }
-        )
     }
 
     private func presentPaywall() {
@@ -187,6 +175,6 @@ struct StartScreen: View {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
-        .environment(AppleAccount())
+        .environment(GameCenter())
         .preferredColorScheme(.dark)
 }

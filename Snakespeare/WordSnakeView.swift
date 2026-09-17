@@ -32,7 +32,7 @@ struct WordSnakeView: View {
     @State private var brakeMusicTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(ProStore.self) private var proStore
-    @Environment(AppleAccount.self) private var appleAccount
+    @Environment(GameCenter.self) private var gameCenter
     @Environment(DailyProgress.self) private var daily
     @Environment(SnakeSpeedSettings.self) private var speedSettings
 
@@ -1135,7 +1135,7 @@ struct WordSnakeView: View {
         runScoreSaved = true
         if isTutorial { return }
         let finalScore = scoreTracker.score(didWin: didWin, mode: engine.mode)
-        appleAccount.addCareerPoints(finalScore)
+        gameCenter.addCareerPoints(finalScore)
         let label: String
         switch engine.mode {
         case .timeAttack:
@@ -1673,5 +1673,5 @@ extension Color {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
-        .environment(AppleAccount())
+        .environment(GameCenter())
 }

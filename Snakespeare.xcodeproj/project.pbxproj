@@ -9,12 +9,14 @@
 /* Begin PBXBuildFile section */
 		0E6ABADC303B69B6003BC449 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 0E6ABADB303B69B6003BC449 /* GoogleMobileAds */; };
 		0E871D033059D46500922801 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0E871D023059D46500922801 /* StoreKit.framework */; };
+		0E871D053059D46600922801 /* GameKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0E871D043059D46600922801 /* GameKit.framework */; };
 		0EFA0ACD30370E5400F463A2 /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = 0EFA0ACC30370E5400F463A2 /* RevenueCat */; };
 		0EFA0ACF30370E5400F463A2 /* RevenueCatUI in Frameworks */ = {isa = PBXBuildFile; productRef = 0EFA0ACE30370E5400F463A2 /* RevenueCatUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		0E871D023059D46500922801 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
+		0E871D043059D46600922801 /* GameKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GameKit.framework; path = System/Library/Frameworks/GameKit.framework; sourceTree = SDKROOT; };
 		0E9BC9C2302C782B002EFAE8 /* Snakespeare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Snakespeare.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -34,6 +36,7 @@
 				0E6ABADC303B69B6003BC449 /* GoogleMobileAds in Frameworks */,
 				0EFA0ACF30370E5400F463A2 /* RevenueCatUI in Frameworks */,
 				0EFA0ACD30370E5400F463A2 /* RevenueCat in Frameworks */,
+				0E871D053059D46600922801 /* GameKit.framework in Frameworks */,
 				0E871D033059D46500922801 /* StoreKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -44,6 +47,7 @@
 		0E871D013059D46500922801 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				0E871D043059D46600922801 /* GameKit.framework */,
 				0E871D023059D46500922801 /* StoreKit.framework */,
 			);
 			name = Frameworks;
@@ -280,7 +284,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Snakespeare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = F72J44C4NF;
 				ENABLE_APP_SANDBOX = YES;
@@ -306,7 +310,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = moond0g.Snakespeare;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -332,7 +336,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Snakespeare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = F72J44C4NF;
 				ENABLE_APP_SANDBOX = YES;
@@ -358,7 +362,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = moond0g.Snakespeare;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;

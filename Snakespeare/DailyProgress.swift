@@ -12,7 +12,7 @@ import Foundation
 @MainActor
 final class DailyProgress {
     /// Testing: a new Daily word on each app launch. Set `false` for production (one word per personal day).
-    static let dealNewWordOnLaunch = true
+    static let dealNewWordOnLaunch = false
 
     private(set) var todaysWord: [Character] = Array("lantern")
 

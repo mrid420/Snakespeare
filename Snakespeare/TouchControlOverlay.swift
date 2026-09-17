@@ -52,7 +52,7 @@ final class TouchControlView: UIView {
     var isPaused = false
 
     /// Finger must move at least this far from touch-down before steering engages.
-    private let deadZone: CGFloat = 2
+    private let deadZone: CGFloat = 0
     private let doubleTapWindow: TimeInterval = 0.28
     /// Top strip for word slots + corner controls. Hits here are left for SwiftUI.
     private let hudPassthroughHeight: CGFloat = 110

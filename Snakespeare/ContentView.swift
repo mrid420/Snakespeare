@@ -16,7 +16,7 @@ struct ContentView: View {
     @State private var daily = DailyProgress()
     @State private var speedSettings = SnakeSpeedSettings()
     @State private var appearance = AppAppearance()
-    @State private var appleAccount = AppleAccount()
+    @State private var gameCenter = GameCenter()
 
     init(startsInGame: Bool = false) {
         _hasStarted = State(initialValue: startsInGame)
@@ -50,19 +50,26 @@ struct ContentView: View {
         .environment(daily)
         .environment(speedSettings)
         .environment(appearance)
-        .environment(appleAccount)
+        .environment(gameCenter)
         .task {
             guard !PreviewHost.isActive else { return }
-            await appleAccount.restoreSession()
-            await proStore.syncIdentity(appleUserID: appleAccount.userID)
-        }
-        .onChange(of: appleAccount.userID) { _, userID in
-            guard !PreviewHost.isActive else { return }
-            Task { await proStore.syncIdentity(appleUserID: userID) }
+            await gameCenter.restoreSession()
         }
         .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)
         .invertedPalette(appearance.invertColors)
+        .alert("Game Center", isPresented: gameCenterNoticePresented) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(gameCenter.notice ?? "")
+        }
+    }
+
+    private var gameCenterNoticePresented: Binding<Bool> {
+        Binding(
+            get: { gameCenter.notice != nil },
+            set: { if !$0 { gameCenter.notice = nil } }
+        )
     }
 
     private func beginRun(mode: GameMode) {
