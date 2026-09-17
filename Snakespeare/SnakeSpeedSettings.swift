@@ -163,6 +163,11 @@ struct SettingsMenuColumn: View {
 
     @Environment(SnakeSpeedSettings.self) private var speedSettings
     @Environment(AppAppearance.self) private var appearance
+    @Environment(AppAudioSettings.self) private var audioSettings
+    @Environment(\.openURL) private var openURL
+
+    private static let privacyURL = URL(string: "https://www.snakespeare.xyz/privacy")!
+    private static let termsURL = URL(string: "https://www.snakespeare.xyz/terms")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -184,7 +189,24 @@ struct SettingsMenuColumn: View {
                     .padding(.bottom, 10)
                     .accessibilityHint("Applies to daily, classic, and time attack")
             }
-            whiteToggleRow
+            booleanToggleRow(
+                title: "white",
+                isOn: appearance.invertColors,
+                toggle: { appearance.invertColors.toggle() }
+            )
+            booleanToggleRow(
+                title: "music",
+                isOn: audioSettings.musicEnabled,
+                toggle: { audioSettings.musicEnabled.toggle() }
+            )
+            booleanToggleRow(
+                title: "sfx",
+                isOn: audioSettings.sfxEnabled,
+                toggle: { audioSettings.sfxEnabled.toggle() },
+                accessibilityName: "SFX"
+            )
+            settingsItem("privacy") { openURL(Self.privacyURL) }
+            settingsItem("terms") { openURL(Self.termsURL) }
             settingsItem("back", action: onBack)
                 .padding(.top, 8)
         }
@@ -200,19 +222,22 @@ struct SettingsMenuColumn: View {
         }
     }
 
-    private var whiteToggleRow: some View {
+    private func booleanToggleRow(
+        title: String,
+        isOn: Bool,
+        toggle: @escaping () -> Void,
+        accessibilityName: String? = nil
+    ) -> some View {
         let box: CGFloat = 22
         return HStack(alignment: .center, spacing: 12) {
-            Text("white")
+            Text(title)
                 .font(.custom("HelveticaNeue", size: 34))
                 .foregroundStyle(.white)
-            Button {
-                self.appearance.invertColors.toggle()
-            } label: {
+            Button(action: toggle) {
                 ZStack {
                     Rectangle()
                         .strokeBorder(Color.white, lineWidth: 1.5)
-                    if appearance.invertColors {
+                    if isOn {
                         Rectangle()
                             .fill(Color.white)
                             .padding(4)
@@ -221,8 +246,8 @@ struct SettingsMenuColumn: View {
                 .frame(width: box, height: box)
             }
             .buttonStyle(.menuClick)
-            .accessibilityLabel("White")
-            .accessibilityValue(appearance.invertColors ? "On" : "Off")
+            .accessibilityLabel(accessibilityName ?? title.capitalized)
+            .accessibilityValue(isOn ? "On" : "Off")
         }
     }
 

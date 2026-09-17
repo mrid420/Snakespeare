@@ -44,7 +44,7 @@ struct StartScreen: View {
 
     var body: some View {
         let session = StartScreenSession(
-            isPro: proStore.isPro,
+            isPro: proStore.showsProManagement,
             showModes: $showModes,
             showSettings: $showSettings,
             showScore: $showScore,
@@ -127,6 +127,7 @@ struct StartScreen: View {
             guard !PreviewHost.isActive else { return }
             if phase == .active {
                 lobby.playLobby()
+                Task { await proStore.refresh() }
             } else {
                 lobby.pauseLobby()
             }
@@ -175,6 +176,7 @@ struct StartScreen: View {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
+        .environment(AppAudioSettings.shared)
         .environment(GameCenter())
         .preferredColorScheme(.dark)
 }

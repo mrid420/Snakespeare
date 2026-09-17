@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var speedSettings = SnakeSpeedSettings()
     @State private var appearance = AppAppearance()
     @State private var gameCenter = GameCenter()
+    @Environment(\.scenePhase) private var scenePhase
 
     init(startsInGame: Bool = false) {
         _hasStarted = State(initialValue: startsInGame)
@@ -50,10 +51,15 @@ struct ContentView: View {
         .environment(daily)
         .environment(speedSettings)
         .environment(appearance)
+        .environment(AppAudioSettings.shared)
         .environment(gameCenter)
         .task {
             guard !PreviewHost.isActive else { return }
             await gameCenter.restoreSession()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !PreviewHost.isActive else { return }
+            Task { await proStore.refresh() }
         }
         .environment(\.font, .custom("HelveticaNeue", size: 17))
         .preferredColorScheme(.dark)

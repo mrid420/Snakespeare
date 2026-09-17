@@ -261,6 +261,7 @@ struct WordSnakeView: View {
             .onChange(of: scenePhase) { _, phase in
                 guard !PreviewHost.isActive else { return }
                 if phase == .active {
+                    Task { await proStore.refresh() }
                     if engine.isDead {
                         music.resume()
                         music.setPlaybackRate(hintMusicRate)
@@ -768,8 +769,7 @@ struct WordSnakeView: View {
             onScore: { showScoreboard = true },
             onScoreBack: { showScoreboard = false },
             onSettings: { showSettings = true },
-            onSettingsBack: { showSettings = false },
-            onExit: exitToBackground
+            onSettingsBack: { showSettings = false }
         )
         .transition(.identity)
         .zIndex(10)
@@ -997,10 +997,6 @@ struct WordSnakeView: View {
         tutorialEatCoachTask?.cancel()
         music.stop()
         onHome()
-    }
-
-    private func exitToBackground() {
-        UIApplication.shared.perform(#selector(NSXPCConnection.suspend))
     }
 
     private func beginNextRun() {
@@ -1673,5 +1669,6 @@ extension Color {
         .environment(DailyProgress())
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
+        .environment(AppAudioSettings.shared)
         .environment(GameCenter())
 }

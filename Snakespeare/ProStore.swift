@@ -10,6 +10,9 @@ import RevenueCat
 @MainActor
 final class ProStore {
     private(set) var isPro = false
+    /// Active auto-renewing Pro, or a lifetime unlock. Cancelled subs drop this so the menu
+    /// shows Go Pro / paywall even if access continues until the paid period ends.
+    private(set) var showsProManagement = false
     private(set) var restoreMessage: String?
     private var listenTask: Task<Void, Never>?
     private var latestInfoDate: Date = .distantPast
@@ -64,29 +67,38 @@ final class ProStore {
         if info.requestDate < latestInfoDate { return }
         latestInfoDate = info.requestDate
         isPro = Self.isUnlocked(info)
+        showsProManagement = Self.shouldShowManagement(info)
 
         #if DEBUG
         let all = info.entitlements.all.keys.sorted().joined(separator: ",")
         let active = info.entitlements.active.keys.sorted().joined(separator: ",")
         let subs = info.activeSubscriptions.sorted().joined(separator: ",")
         print(
-            "Snakespeare: entitlements all=[\(all)] active=[\(active)] subs=[\(subs)] lookingFor=\(RevenueCatConfig.entitlementID) isPro=\(isPro)"
+            "Snakespeare: entitlements all=[\(all)] active=[\(active)] subs=[\(subs)] lookingFor=\(RevenueCatConfig.entitlementID) isPro=\(isPro) manage=\(showsProManagement)"
         )
         #endif
     }
 
-    /// True when the named entitlement, any entitlement, a live subscription, or a lifetime buy is in effect.
+    /// True when the named Pro entitlement is active, or a lifetime (non-subscription) buy is on file.
     private static func isUnlocked(_ info: CustomerInfo) -> Bool {
-        let wanted = RevenueCatConfig.entitlementID
-        if let match = info.entitlements[wanted] ?? info.entitlements.all.first(where: {
-            $0.key.compare(wanted, options: .caseInsensitive) == .orderedSame
-        })?.value, match.isActive {
-            return true
+        if let match = namedEntitlement(info), match.isActive { return true }
+        return !info.nonSubscriptions.isEmpty
+    }
+
+    /// Customer Center only while Pro will auto-renew (or is lifetime). A cancel sets `willRenew` false.
+    private static func shouldShowManagement(_ info: CustomerInfo) -> Bool {
+        if let match = namedEntitlement(info), match.isActive {
+            if match.expirationDate == nil { return true }
+            return match.willRenew
         }
-        if !info.entitlements.active.isEmpty { return true }
-        if !info.activeSubscriptions.isEmpty { return true }
-        if !info.nonSubscriptions.isEmpty { return true }
-        if let expiry = info.latestExpirationDate, expiry > Date() { return true }
-        return false
+        return !info.nonSubscriptions.isEmpty
+    }
+
+    private static func namedEntitlement(_ info: CustomerInfo) -> EntitlementInfo? {
+        let wanted = RevenueCatConfig.entitlementID
+        if let match = info.entitlements[wanted] { return match }
+        return info.entitlements.all.first(where: {
+            $0.key.compare(wanted, options: .caseInsensitive) == .orderedSame
+        })?.value
     }
 }

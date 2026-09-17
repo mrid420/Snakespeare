@@ -38,12 +38,17 @@ private struct ProAccessSheet: View {
     @State private var manageExisting: Bool?
 
     var body: some View {
-        let manage = manageExisting ?? proStore.isPro
+        let manage = manageExisting ?? proStore.showsProManagement
         Group {
             if manage {
                 CustomerCenterView()
                     .onCustomerCenterRestoreCompleted { customerInfo in
                         proStore.apply(customerInfo)
+                    }
+                    .onCustomerCenterManagementOptionSelected { action in
+                        if action is CustomerCenterManagementOption.Cancel {
+                            Task { await proStore.refresh() }
+                        }
                     }
             } else {
                 PaywallView(displayCloseButton: true)
@@ -62,8 +67,13 @@ private struct ProAccessSheet: View {
         }
         .onAppear {
             if manageExisting == nil {
-                manageExisting = proStore.isPro
+                manageExisting = proStore.showsProManagement
             }
+        }
+        .onChange(of: proStore.showsProManagement) { _, managing in
+            guard manageExisting == true, !managing else { return }
+            manageExisting = false
+            isPresented = false
         }
     }
 }

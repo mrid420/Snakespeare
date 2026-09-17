@@ -23,7 +23,6 @@ struct PauseMenuOverlay: View {
     var onScoreBack: () -> Void = {}
     var onSettings: () -> Void
     var onSettingsBack: () -> Void = {}
-    var onExit: () -> Void
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -46,7 +45,6 @@ struct PauseMenuOverlay: View {
                         pauseItem("home", action: onHome)
                         pauseItem("score", action: onScore)
                         pauseItem("settings", action: onSettings)
-                        pauseItem("exit", action: onExit)
                     }
                 }
                 .background {
@@ -361,9 +359,10 @@ private struct TutorialButtonCallout: View {
 }
 
 #Preview("Pause") {
-    PauseMenuOverlay(onResume: {}, onHome: {}, onSettings: {}, onExit: {})
+    PauseMenuOverlay(onResume: {}, onHome: {}, onSettings: {})
         .environment(SnakeSpeedSettings())
         .environment(AppAppearance())
+        .environment(AppAudioSettings.shared)
         .preferredColorScheme(.dark)
 }
 
@@ -373,11 +372,11 @@ private struct TutorialButtonCallout: View {
         onResume: {},
         onHome: {},
         onSettings: {},
-        onSettingsBack: {},
-        onExit: {}
+        onSettingsBack: {}
     )
     .environment(SnakeSpeedSettings())
     .environment(AppAppearance())
+    .environment(AppAudioSettings.shared)
     .preferredColorScheme(.dark)
 }
 
@@ -393,6 +392,7 @@ private struct TutorialButtonCallout: View {
     )
     .environment(SnakeSpeedSettings())
     .environment(AppAppearance())
+    .environment(AppAudioSettings.shared)
     .preferredColorScheme(.dark)
 }
 
@@ -409,5 +409,6 @@ private struct TutorialButtonCallout: View {
     )
     .environment(SnakeSpeedSettings())
     .environment(AppAppearance())
+    .environment(AppAudioSettings.shared)
     .preferredColorScheme(.dark)
 }
