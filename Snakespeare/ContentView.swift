@@ -55,6 +55,7 @@ struct ContentView: View {
         .environment(gameCenter)
         .task {
             guard !PreviewHost.isActive else { return }
+            await AdsConsent.shared.gatherThenStartAds()
             await gameCenter.restoreSession()
         }
         .onChange(of: scenePhase) { _, phase in

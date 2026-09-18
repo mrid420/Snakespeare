@@ -33,7 +33,6 @@ final class SnakespeareAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         RevenueCatConfig.configureIfNeeded()
-        AdMobConfig.startIfConfigured()
         return true
     }
 }

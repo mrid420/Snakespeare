@@ -35,6 +35,7 @@ final class RewardedAdManager: NSObject {
             state = .ready
             return
         }
+        guard AdsConsent.shared.canRequestAds else { return }
         guard state != .loading else { return }
         state = .loading
 

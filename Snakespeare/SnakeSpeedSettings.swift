@@ -165,6 +165,7 @@ struct SettingsMenuColumn: View {
     @Environment(AppAppearance.self) private var appearance
     @Environment(AppAudioSettings.self) private var audioSettings
     @Environment(\.openURL) private var openURL
+    @State private var adsConsent = AdsConsent.shared
 
     private static let privacyURL = URL(string: "https://www.snakespeare.xyz/privacy")!
     private static let termsURL = URL(string: "https://www.snakespeare.xyz/terms")!
@@ -205,6 +206,12 @@ struct SettingsMenuColumn: View {
                 toggle: { audioSettings.sfxEnabled.toggle() },
                 accessibilityName: "SFX"
             )
+            if adsConsent.isPrivacyOptionsRequired {
+                settingsItem("ads") {
+                    Task { await adsConsent.presentPrivacyOptions() }
+                }
+                .accessibilityHint("Change ad privacy choices")
+            }
             settingsItem("privacy") { openURL(Self.privacyURL) }
             settingsItem("terms") { openURL(Self.termsURL) }
             settingsItem("back", action: onBack)

@@ -5,6 +5,7 @@
 
 import Foundation
 import GoogleMobileAds
+import UserMessagingPlatform
 
 enum AdMobConfig {
     /// AdMob iOS app ID. Must also live in `Info.plist` as `GADApplicationIdentifier`.
@@ -25,13 +26,22 @@ enum AdMobConfig {
         Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String
     }
 
+    private static var didStart = false
+
+    static func startIfAllowed() {
+        guard ConsentInformation.shared.canRequestAds else { return }
+        startIfConfigured()
+    }
+
     static func startIfConfigured() {
+        guard !didStart else { return }
         guard let bundleApplicationID, !bundleApplicationID.isEmpty else {
             #if DEBUG
             print("Snakespeare: skipping AdMob — GADApplicationIdentifier missing from Info.plist")
             #endif
             return
         }
+        didStart = true
         MobileAds.shared.start { _ in
             Task { @MainActor in
                 RewardedAdManager.shared.preload()
