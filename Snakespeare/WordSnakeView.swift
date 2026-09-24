@@ -273,6 +273,7 @@ struct WordSnakeView: View {
                     }
                 } else {
                     music.pause()
+                    persistDailyScore(didWin: engine.hasWon)
                     if isPlaying, !tutorialIntroActive {
                         setPaused(true)
                     }
@@ -734,7 +735,12 @@ struct WordSnakeView: View {
     }
 
     private var displayedScore: Int {
-        isTutorial ? 0 : scoreTracker.score(didWin: engine.hasWon, mode: engine.mode)
+        if isTutorial { return 0 }
+        let run = scoreTracker.score(didWin: engine.hasWon, mode: engine.mode)
+        if engine.mode == .dailyWord {
+            return daily.displayedScore(runScore: run)
+        }
+        return run
     }
 
     private var continueOfferTitle: String? {
@@ -1049,7 +1055,7 @@ struct WordSnakeView: View {
             engine.reset(to: nil, mode: .classic)
             scoreTracker.reset(wordLength: 0)
         } else {
-            engine.reset(to: proStore.isPro ? nil : daily.todaysWord)
+            engine.reset(to: daily.todaysWord)
             scoreTracker.reset(wordLength: engine.word.count)
         }
         if OverlayDebug.pinWinMenu {
@@ -1079,8 +1085,9 @@ struct WordSnakeView: View {
                 return
             }
             guard engine.mode == .dailyWord else { return }
+            let before = displayedScore
             scoreTracker.recordLetter(isCorrect: isCorrect)
-            if isCorrect {
+            if isCorrect, displayedScore > before {
                 Task { @MainActor in
                     pulseScoreHighlight()
                 }
@@ -1127,9 +1134,13 @@ struct WordSnakeView: View {
 
     private func finishRunIfNeeded(didWin: Bool) {
         guard !OverlayDebug.pinWinMenu, !OverlayDebug.pinLossMenu else { return }
+        if isTutorial { return }
+        if engine.mode == .dailyWord {
+            persistDailyScore(didWin: didWin)
+            return
+        }
         guard !runScoreSaved else { return }
         runScoreSaved = true
-        if isTutorial { return }
         let finalScore = scoreTracker.score(didWin: didWin, mode: engine.mode)
         gameCenter.addCareerPoints(finalScore)
         let label: String
@@ -1142,6 +1153,21 @@ struct WordSnakeView: View {
             label = String(engine.word)
         }
         ScoreStore.save(word: label, score: finalScore, didWin: didWin)
+    }
+
+    /// Best-so-far for the personal day. Safe to call repeatedly; career only gains the increase.
+    private func persistDailyScore(didWin: Bool) {
+        guard !OverlayDebug.pinWinMenu, !OverlayDebug.pinLossMenu else { return }
+        guard !isTutorial, engine.mode == .dailyWord else { return }
+        let run = scoreTracker.score(didWin: didWin, mode: .dailyWord)
+        let wasLocked = daily.isScoreLocked
+        let delta = daily.applyAttempt(score: run, didWin: didWin)
+        if delta > 0 {
+            gameCenter.addCareerPoints(delta)
+        }
+        if !wasLocked, delta > 0 || didWin {
+            ScoreStore.save(word: String(engine.word), score: daily.todaysScore, didWin: didWin)
+        }
     }
 
     /// Always the complete epitaph, even if the on-screen line is still typing.

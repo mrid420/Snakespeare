@@ -171,7 +171,7 @@ struct StartScreenMenu: View {
 
     private static func dailyRulesText() -> Text {
         Text("One word, once a day").font(rulesBold)
-            + Text(".\nEat the letters to spell it.\nOnly your first real attempt counts.\n\nScore:\n").font(rulesRegular)
+            + Text(".\nEat the letters to spell it.\nRetries keep your best score; a win locks it for the day.\n\nScore:\n").font(rulesRegular)
             + Text("+10").font(rulesBold)
             + Text(" per correct letter, ").font(rulesRegular)
             + Text("±3").font(rulesBold)
@@ -190,7 +190,7 @@ struct StartScreenMenu: View {
             """
             One word, once a day.
             Eat the letters to spell it.
-            Only your first real attempt counts.
+            Retries keep your best score; a win locks it for the day.
 
             Score:
             +10 per correct letter, ±3 for 3-in-a-row streaks

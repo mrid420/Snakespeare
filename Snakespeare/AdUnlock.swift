@@ -17,7 +17,7 @@ enum AdUnlock: String, Identifiable {
 
     var title: String {
         switch self {
-        case .extraHints: "3 more hints"
+        case .extraHints: "More hints"
         case .letterHints: "Letter hints"
         case .extraPurges: "3 more purges"
         case .extraTimeAttackHints: "Another hint"
@@ -29,7 +29,7 @@ enum AdUnlock: String, Identifiable {
     var message: String {
         switch self {
         case .extraHints:
-            "Watch an ad to unlock the remaining 3 clues for this run."
+            "Watch an ad to unlock the remaining clues for this run."
         case .letterHints:
             "Watch an ad to reveal remaining letters, one per tap."
         case .extraPurges:

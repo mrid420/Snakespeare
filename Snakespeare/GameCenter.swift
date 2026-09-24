@@ -12,7 +12,7 @@ import UIKit
 @Observable
 @MainActor
 final class GameCenter {
-    struct Rank: Identifiable, Sendable {
+    struct Rank: Identifiable, Sendable, Codable, Equatable {
         let id: String
         let displayName: String
         let score: Int
@@ -20,20 +20,24 @@ final class GameCenter {
 
     /// Classic, higher-is-better leaderboard in App Store Connect.
     static let careerLeaderboardID = "snakespeare.career"
+    private static let cacheKey = "snakespeare.leaderboard.cache"
 
     private(set) var isAuthenticated = false
     private(set) var isConnecting = false
     private(set) var careerScore: Int
+    private(set) var cachedRanks: [Rank]
     var notice: String?
 
     private var authWaiters: [CheckedContinuation<Void, Never>] = []
     private var authWasCancelled = false
+    private var cachedBoard: GKLeaderboard?
 
     var isConnected: Bool { isAuthenticated }
 
     init() {
         ScoreStore.ensureCareerSeeded()
         careerScore = ScoreStore.careerScore
+        cachedRanks = Self.loadCachedRanks()
     }
 
     func restoreSession() async {
@@ -41,7 +45,9 @@ final class GameCenter {
         careerScore = ScoreStore.careerScore
         guard !PreviewHost.isActive else { return }
         await authenticate()
-        await submitCareerScore()
+        async let submit: Void = submitCareerScore()
+        async let refresh: Void = refreshLeaderboard()
+        _ = await (submit, refresh)
     }
 
     func connect() async {
@@ -50,7 +56,9 @@ final class GameCenter {
         defer { isConnecting = false }
         await authenticate()
         if isAuthenticated {
-            await submitCareerScore()
+            async let submit: Void = submitCareerScore()
+            async let refresh: Void = refreshLeaderboard()
+            _ = await (submit, refresh)
         } else if !authWasCancelled, notice == nil {
             notice = "Turn on Game Center in Settings to join the leaderboard."
         }
@@ -80,11 +88,21 @@ final class GameCenter {
         }
     }
 
+    func refreshLeaderboard() async {
+        guard isAuthenticated else { return }
+        let fetched = await fetchLeaderboard()
+        guard !fetched.isEmpty else { return }
+        cachedRanks = fetched
+        Self.persistCachedRanks(fetched)
+    }
+
     func fetchLeaderboard() async -> [Rank] {
-        guard isAuthenticated else { return [] }
+        guard isAuthenticated else { return cachedRanks }
         do {
-            let boards = try await GKLeaderboard.loadLeaderboards(IDs: [Self.careerLeaderboardID])
-            guard let board = boards.first else { return [] }
+            if cachedBoard == nil {
+                cachedBoard = try await GKLeaderboard.loadLeaderboards(IDs: [Self.careerLeaderboardID]).first
+            }
+            guard let board = cachedBoard else { return cachedRanks }
             let (_, entries, _) = try await board.loadEntries(
                 for: .global,
                 timeScope: .allTime,
@@ -101,8 +119,21 @@ final class GameCenter {
             #if DEBUG
             print("Snakespeare: Game Center leaderboard fetch failed: \(error)")
             #endif
+            return cachedRanks
+        }
+    }
+
+    private static func loadCachedRanks() -> [Rank] {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey),
+              let ranks = try? JSONDecoder().decode([Rank].self, from: data) else {
             return []
         }
+        return ranks
+    }
+
+    private static func persistCachedRanks(_ ranks: [Rank]) {
+        guard let data = try? JSONEncoder().encode(ranks) else { return }
+        UserDefaults.standard.set(data, forKey: cacheKey)
     }
 
     func localPlayerID() -> String {
@@ -195,14 +226,6 @@ struct ScoreMenuColumn: View {
             table
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if !gameCenter.isConnected {
-                menuItem("connect") {
-                    Task { await gameCenter.connect() }
-                }
-                .disabled(gameCenter.isConnecting)
-                .opacity(gameCenter.isConnecting ? 0.45 : 1)
-            }
-
             menuItem("back", action: onBack)
         }
         .padding(.horizontal, 24)
@@ -217,14 +240,24 @@ struct ScoreMenuColumn: View {
                     .ignoresSafeArea()
             }
         }
+        .onAppear {
+            rows = mergeLocalPlayer(into: gameCenter.cachedRanks)
+        }
         .task {
-            await load()
+            if !gameCenter.isConnected {
+                await gameCenter.connect()
+            } else {
+                await load()
+            }
         }
         .onChange(of: gameCenter.isConnected) { _, _ in
             Task { await load() }
         }
+        .onChange(of: gameCenter.cachedRanks) { _, cached in
+            rows = mergeLocalPlayer(into: cached)
+        }
         .onChange(of: gameCenter.careerScore) { _, _ in
-            rows = mergeLocalPlayer(into: rows)
+            rows = mergeLocalPlayer(into: rows.isEmpty ? gameCenter.cachedRanks : rows)
         }
     }
 
@@ -298,10 +331,11 @@ struct ScoreMenuColumn: View {
     }
 
     private func load() async {
-        rows = mergeLocalPlayer(into: [])
-        await gameCenter.submitCareerScore()
-        let fetched = await gameCenter.fetchLeaderboard()
-        rows = mergeLocalPlayer(into: fetched)
+        rows = mergeLocalPlayer(into: gameCenter.cachedRanks)
+        async let submit: Void = gameCenter.submitCareerScore()
+        async let refresh: Void = gameCenter.refreshLeaderboard()
+        _ = await (submit, refresh)
+        rows = mergeLocalPlayer(into: gameCenter.cachedRanks)
     }
 
     private func mergeLocalPlayer(into fetched: [GameCenter.Rank]) -> [GameCenter.Rank] {

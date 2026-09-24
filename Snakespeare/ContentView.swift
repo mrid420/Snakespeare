@@ -17,6 +17,8 @@ struct ContentView: View {
     @State private var speedSettings = SnakeSpeedSettings()
     @State private var appearance = AppAppearance()
     @State private var gameCenter = GameCenter()
+    @State private var showOneSignalIntegrationAlert = false
+    @State private var oneSignalPushObserver: OneSignalPushSubscriptionObserver?
     @Environment(\.scenePhase) private var scenePhase
 
     init(startsInGame: Bool = false) {
@@ -58,6 +60,19 @@ struct ContentView: View {
             await AdsConsent.shared.gatherThenStartAds()
             await gameCenter.restoreSession()
         }
+        .onAppear {
+            guard !PreviewHost.isActive, oneSignalPushObserver == nil else { return }
+            oneSignalPushObserver = OneSignalManager.shared.observePushSubscription {
+                showOneSignalIntegrationAlert = true
+            }
+        }
+        .alert("Your OneSignal SDK integration is complete!", isPresented: $showOneSignalIntegrationAlert) {
+            Button("Got it") {
+                OneSignalManager.shared.requestPushPermission()
+            }
+        } message: {
+            Text("You can now send Push Notifications & In-App Messages through OneSignal. Tap below to enable push notifications.")
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, !PreviewHost.isActive else { return }
             Task { await proStore.refresh() }
@@ -85,7 +100,7 @@ struct ContentView: View {
             runWord = mode == .dailyWord ? Array("snakespeare") : []
         } else if mode == .dailyWord {
             daily.rollIfNeeded()
-            runWord = proStore.isPro ? WordBank.shared.next() : daily.todaysWord
+            runWord = daily.todaysWord
         } else {
             runWord = []
         }

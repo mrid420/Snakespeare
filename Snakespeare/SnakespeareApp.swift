@@ -33,6 +33,7 @@ final class SnakespeareAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         RevenueCatConfig.configureIfNeeded()
+        OneSignalManager.shared.initialize(launchOptions: launchOptions)
         return true
     }
 }

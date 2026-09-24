@@ -1410,7 +1410,7 @@ final class WordSnakeEngine {
         updateCamera()
     }
 
-    /// Pass a word to replay it (free daily). Omit to deal a new one (Pro).
+    /// Pass a word to replay today's Daily puzzle. Omit to deal a new one.
     func reset(to word: [Character]? = nil, mode: GameMode? = nil) {
         guard viewportSize != .zero else { return }
         isDead = false
