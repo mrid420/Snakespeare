@@ -46,6 +46,8 @@ struct StartScreenSession {
 
 /// Same graph-paper dots as the playfield.
 struct StartScreenGrid: View {
+    @Environment(AppAppearance.self) private var appearance
+
     private let spacing: CGFloat = 52
     private let radius: CGFloat = 1.15
 
@@ -73,7 +75,7 @@ struct StartScreenGrid: View {
                 y += spacing
                 row += 1
             }
-            context.fill(path, with: .color(Color(white: 0.32)))
+            context.fill(path, with: .color(appearance.ink.opacity(0.32)))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -83,6 +85,8 @@ struct StartScreenGrid: View {
 /// Bottom-left play / score / tutorial / settings / go pro column.
 struct StartScreenMenu: View {
     let session: StartScreenSession
+
+    @Environment(AppAppearance.self) private var appearance
 
     var body: some View {
         HStack {
@@ -139,7 +143,7 @@ struct StartScreenMenu: View {
     private func menuItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
@@ -147,7 +151,7 @@ struct StartScreenMenu: View {
     private func rulesCopy(for mode: GameMode) -> some View {
         ScrollView(showsIndicators: false) {
             rulesBody(for: mode)
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(appearance.ink.opacity(0.92))
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

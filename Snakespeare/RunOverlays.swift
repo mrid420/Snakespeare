@@ -24,6 +24,8 @@ struct PauseMenuOverlay: View {
     var onSettings: () -> Void
     var onSettingsBack: () -> Void = {}
 
+    @Environment(AppAppearance.self) private var appearance
+
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.clear
@@ -51,7 +53,7 @@ struct PauseMenuOverlay: View {
                     GeometryReader { geo in
                         let leftGap = geo.frame(in: .global).minX
                         Rectangle()
-                            .fill(Color.black)
+                            .fill(appearance.canvas)
                             .padding(.trailing, -36)
                             .padding(.vertical, -12)
                             .padding(.leading, -leftGap)
@@ -68,7 +70,7 @@ struct PauseMenuOverlay: View {
     private func pauseItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
@@ -103,6 +105,8 @@ struct GameOverOverlay: View {
     var onSettingsBack: () -> Void = {}
     var onShare: () -> Void
 
+    @Environment(AppAppearance.self) private var appearance
+
     private var title: String {
         didWin ? winTitle : "Game Over"
     }
@@ -116,7 +120,7 @@ struct GameOverOverlay: View {
     /// Same bottom-left column as the start screen: lowercase, no boxes.
     private var endMenu: some View {
         ZStack {
-            Color.black.opacity(0.62)
+            appearance.canvas.opacity(0.62)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
 
@@ -166,7 +170,7 @@ struct GameOverOverlay: View {
     private func lossItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
@@ -193,24 +197,25 @@ struct TutorialTitleCard: View {
     var showRiddle: Bool
     var riddle: String
 
+    @Environment(AppAppearance.self) private var appearance
     @State private var welcomeOpacity: CGFloat = 0
 
     var body: some View {
         ZStack {
-            Color.canvasBlack
+            appearance.canvas
                 .ignoresSafeArea()
             VStack(spacing: 18) {
                 if showWelcome {
                     Text("Welcome, Wordsmith.")
                         .font(.custom("HelveticaNeue-Bold", size: 26))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(appearance.ink.opacity(0.95))
                         .multilineTextAlignment(.center)
                         .opacity(welcomeOpacity)
                 }
                 if showRiddle {
                     Text(riddle)
                         .font(.custom("HelveticaNeue-Medium", size: 16))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(appearance.ink.opacity(0.82))
                         .multilineTextAlignment(.center)
                         .lineLimit(riddle.contains("\n") ? 2 : 1)
                         .minimumScaleFactor(0.72)
@@ -231,18 +236,19 @@ struct TutorialTitleCard: View {
 
 struct TutorialCenterPrompt: View {
     var text: String
+    @Environment(AppAppearance.self) private var appearance
     @State private var opacity: CGFloat = 0
 
     var body: some View {
         Text(text)
             .font(.custom("HelveticaNeue-Medium", size: 18))
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(appearance.ink.opacity(0.95))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(.black.opacity(0.55))
+                    .fill(appearance.canvas.opacity(0.55))
             )
             .opacity(opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -292,6 +298,7 @@ private struct TutorialButtonCallout: View {
     var cornerBottom: CGFloat
     var cornerHitSize: CGFloat
 
+    @Environment(AppAppearance.self) private var appearance
     @State private var appeared = false
     @State private var pulsing = false
 
@@ -299,19 +306,19 @@ private struct TutorialButtonCallout: View {
         let center = center(in: size)
         ZStack {
             Circle()
-                .stroke(.white.opacity(0.9), lineWidth: 1.5)
+                .stroke(appearance.ink.opacity(0.9), lineWidth: 1.5)
                 .frame(width: cornerHitSize + 4, height: cornerHitSize + 4)
                 .scaleEffect((appeared ? 1 : 0.45) * (pulsing ? 1.06 : 1))
                 .position(center)
 
             Text(button.label)
                 .font(.custom("HelveticaNeue-Bold", size: 15))
-                .foregroundStyle(.white)
+                .foregroundStyle(appearance.ink)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(.black.opacity(0.7))
+                        .fill(appearance.canvas.opacity(0.7))
                 )
                 .opacity(appeared ? 1 : 0)
                 .position(labelCenter(from: center))

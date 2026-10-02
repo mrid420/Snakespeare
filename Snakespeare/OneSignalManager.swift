@@ -47,44 +47,9 @@ final class OneSignalManager {
         OneSignal.Debug.setLogLevel(level)
     }
 
-    /// OneSignal retains push-subscription observers weakly — keep the returned object alive.
-    func observePushSubscription(onRegistered: @escaping () -> Void) -> OneSignalPushSubscriptionObserver {
-        let observer = OneSignalPushSubscriptionObserver(onSubscribed: onRegistered)
-        OneSignal.User.pushSubscription.addObserver(observer)
-        observer.evaluate(OneSignal.User.pushSubscription.id)
-        return observer
-    }
-
-    func requestPushPermission() {
-        OneSignal.Notifications.requestPermission({ accepted in
-            print("User accepted notifications: \(accepted)")
-        }, fallbackToSettings: true)
-    }
-}
-
-final class OneSignalPushSubscriptionObserver: NSObject, OSPushSubscriptionObserver {
-    private let onSubscribed: () -> Void
-    private var hasShown = false
-
-    init(onSubscribed: @escaping () -> Void) {
-        self.onSubscribed = onSubscribed
-    }
-
-    func onPushSubscriptionDidChange(state: OSPushSubscriptionChangedState) {
-        evaluate(state.current.id)
-    }
-
-    func evaluate(_ subscriptionId: String?) {
-        guard Self.isRegistered(subscriptionId) else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.hasShown else { return }
-            self.hasShown = true
-            self.onSubscribed()
-        }
-    }
-
-    private static func isRegistered(_ subscriptionId: String?) -> Bool {
-        guard let id = subscriptionId else { return false }
-        return !id.isEmpty && !id.hasPrefix("local-")
+    /// Shows the system prompt only while iOS still allows it. Already granted or denied stays quiet.
+    func requestPushPermissionIfNeeded() {
+        guard OneSignal.Notifications.canRequestPermission else { return }
+        OneSignal.Notifications.requestPermission(nil, fallbackToSettings: false)
     }
 }

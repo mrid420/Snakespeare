@@ -17,8 +17,6 @@ struct ContentView: View {
     @State private var speedSettings = SnakeSpeedSettings()
     @State private var appearance = AppAppearance()
     @State private var gameCenter = GameCenter()
-    @State private var showOneSignalIntegrationAlert = false
-    @State private var oneSignalPushObserver: OneSignalPushSubscriptionObserver?
     @Environment(\.scenePhase) private var scenePhase
 
     init(startsInGame: Bool = false) {
@@ -61,25 +59,15 @@ struct ContentView: View {
             await gameCenter.restoreSession()
         }
         .onAppear {
-            guard !PreviewHost.isActive, oneSignalPushObserver == nil else { return }
-            oneSignalPushObserver = OneSignalManager.shared.observePushSubscription {
-                showOneSignalIntegrationAlert = true
-            }
-        }
-        .alert("Your OneSignal SDK integration is complete!", isPresented: $showOneSignalIntegrationAlert) {
-            Button("Got it") {
-                OneSignalManager.shared.requestPushPermission()
-            }
-        } message: {
-            Text("You can now send Push Notifications & In-App Messages through OneSignal. Tap below to enable push notifications.")
+            guard !PreviewHost.isActive else { return }
+            OneSignalManager.shared.requestPushPermissionIfNeeded()
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, !PreviewHost.isActive else { return }
             Task { await proStore.refresh() }
         }
         .environment(\.font, .custom("HelveticaNeue", size: 17))
-        .preferredColorScheme(.dark)
-        .invertedPalette(appearance.invertColors)
+        .preferredColorScheme(appearance.invertColors ? .light : .dark)
         .alert("Game Center", isPresented: gameCenterNoticePresented) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -104,6 +92,7 @@ struct ContentView: View {
         } else {
             runWord = []
         }
+        appearance.settingsMenuPresented = false
         hasStarted = true
     }
 }

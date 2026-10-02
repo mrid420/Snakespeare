@@ -17,7 +17,8 @@ enum PlayfieldRenderer {
         camera: CGPoint,
         viewport: CGSize,
         worldCenter: CGPoint,
-        worldRadius: CGFloat
+        worldRadius: CGFloat,
+        ink: Color
     ) {
         let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -gridSpacing, dy: -gridSpacing)
         let bounds = CGRect(
@@ -54,22 +55,22 @@ enum PlayfieldRenderer {
             row += 1
         }
 
-        context.fill(path, with: .color(Color(white: 0.32)))
+        context.fill(path, with: .color(ink.opacity(0.32)))
     }
 
-    static func drawWorldBounds(in context: GraphicsContext, arena: CGRect) {
+    static func drawWorldBounds(in context: GraphicsContext, arena: CGRect, ink: Color) {
         let rim = Path(ellipseIn: arena)
 
         var bloom = context
         bloom.addFilter(.blur(radius: 18))
-        bloom.stroke(rim, with: .color(.white.opacity(0.22)), lineWidth: 22)
+        bloom.stroke(rim, with: .color(ink.opacity(0.22)), lineWidth: 22)
 
         var glow = context
         glow.addFilter(.blur(radius: 7))
-        glow.stroke(rim, with: .color(.white.opacity(0.4)), lineWidth: 8)
+        glow.stroke(rim, with: .color(ink.opacity(0.4)), lineWidth: 8)
 
-        context.stroke(rim, with: .color(.white.opacity(0.18)), lineWidth: 5)
-        context.stroke(rim, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+        context.stroke(rim, with: .color(ink.opacity(0.18)), lineWidth: 5)
+        context.stroke(rim, with: .color(ink.opacity(0.85)), lineWidth: 1.5)
     }
 
     static func drawFloaters(
@@ -78,6 +79,7 @@ enum PlayfieldRenderer {
         viewport: CGSize,
         floaters: [WordSnakeEngine.Floater],
         fontName: String,
+        ink: Color,
         scaleForIndex: (Int) -> CGFloat = { _ in 1 },
         isVisible: (Int) -> Bool = { _ in true }
     ) {
@@ -98,7 +100,7 @@ enum PlayfieldRenderer {
                 text = context.resolve(
                     Text(String(floater.character))
                         .font(Font(uiFont))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                 )
                 resolved[cacheKey] = text
             }
@@ -128,6 +130,7 @@ enum PlayfieldRenderer {
         camera: CGPoint,
         viewport: CGSize,
         font: UIFont,
+        ink: Color,
         headGlow: CGFloat = 0,
         headOpacity: CGFloat = 1
     ) {
@@ -142,7 +145,7 @@ enum PlayfieldRenderer {
                 text = cached
             } else {
                 text = context.resolve(
-                    Text(String(glyph.character)).font(resolvedFont).foregroundStyle(.white)
+                    Text(String(glyph.character)).font(resolvedFont).foregroundStyle(ink)
                 )
                 resolved[glyph.character] = text
             }
@@ -174,7 +177,8 @@ enum PlayfieldRenderer {
         _ cubes: [WordSnakeEngine.FireworkCube],
         in context: GraphicsContext,
         camera: CGPoint,
-        viewport: CGSize
+        viewport: CGSize,
+        ink: Color
     ) {
         guard !cubes.isEmpty else { return }
         let visible = CGRect(origin: camera, size: viewport).insetBy(dx: -24, dy: -24)
@@ -192,7 +196,7 @@ enum PlayfieldRenderer {
                 let drawn = context.resolve(
                     Text(String(cube.character))
                         .font(.custom("HelveticaNeue", size: cube.size))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                 )
                 resolved[cacheKey] = drawn
                 text = drawn

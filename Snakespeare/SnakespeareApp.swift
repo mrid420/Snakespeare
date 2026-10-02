@@ -10,7 +10,10 @@ import UIKit
 
 enum PreviewHost {
     static var isActive: Bool {
-        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        let env = ProcessInfo.processInfo.environment
+        if env["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return true }
+        let name = ProcessInfo.processInfo.processName
+        return name.contains("XCPreviewAgent") || name.contains("PreviewsService")
     }
 }
 
@@ -32,6 +35,7 @@ final class SnakespeareAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        guard !PreviewHost.isActive else { return true }
         RevenueCatConfig.configureIfNeeded()
         OneSignalManager.shared.initialize(launchOptions: launchOptions)
         return true

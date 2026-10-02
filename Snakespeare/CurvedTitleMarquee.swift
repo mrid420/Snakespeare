@@ -67,6 +67,7 @@ private struct AnimatedCurvedTitle: View {
     let layouts: [MarqueeLayout]
     let isPaused: Bool
     /// Wall-clock seconds skipped while paused, so resume continues from the freeze frame.
+    @Environment(AppAppearance.self) private var appearance
     @State private var pauseOffset: TimeInterval = 0
     @State private var pauseBegan: TimeInterval?
 
@@ -100,7 +101,7 @@ private struct AnimatedCurvedTitle: View {
                         let resolved = context.resolve(
                             Text(glyph.character)
                                 .font(Font(layout.font))
-                                .foregroundColor(.white)
+                                .foregroundColor(appearance.ink)
                         )
                         context.drawLayer { layer in
                             layer.translateBy(x: glyph.point.x, y: glyph.point.y)
@@ -436,5 +437,6 @@ private struct MarqueeLayout {
 
 #Preview {
     CurvedTitleMarquee()
-        .background(Color.black)
+        .background(Color.canvasBlack)
+        .environment(AppAppearance())
 }

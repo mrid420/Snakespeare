@@ -12,9 +12,9 @@ struct StartScreen: View {
 
     @Environment(ProStore.self) private var proStore
     @Environment(GameCenter.self) private var gameCenter
+    @Environment(AppAppearance.self) private var appearance
     @State private var showPaywall = false
     @State private var showRestoreAlert = false
-    @State private var showSettings = false
     @State private var showScore = false
     @State private var showModes = false
     @State private var tutorialMenu: TutorialMenu = .closed
@@ -46,7 +46,10 @@ struct StartScreen: View {
         let session = StartScreenSession(
             isPro: proStore.showsProManagement,
             showModes: $showModes,
-            showSettings: $showSettings,
+            showSettings: Binding(
+                get: { appearance.settingsMenuPresented },
+                set: { appearance.settingsMenuPresented = $0 }
+            ),
             showScore: $showScore,
             tutorialMenu: $tutorialMenu,
             marqueePaused: marqueePaused,
@@ -84,7 +87,7 @@ struct StartScreen: View {
             )
 
             ZStack {
-                Color.canvasBlack
+                appearance.canvas
                     .ignoresSafeArea()
 
                 if session.showScore.wrappedValue {

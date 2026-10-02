@@ -14,9 +14,9 @@ enum SnakeSpeed {
 
     static func defaultPlay(for mode: GameMode) -> CGFloat {
         switch mode {
-        case .dailyWord: return 175
+        case .dailyWord: return 185
         case .classic: return 220
-        case .timeAttack: return 150
+        case .timeAttack: return 170
         }
     }
 
@@ -87,6 +87,8 @@ struct SquareSpeedSlider: View {
     var caption: String? = nil
     var accessibilityName: String = "Speed"
 
+    @Environment(AppAppearance.self) private var appearance
+
     private let handle: CGFloat = 14
     private let trackHeight: CGFloat = 3
     private let width: CGFloat = 240
@@ -98,12 +100,12 @@ struct SquareSpeedSlider: View {
                 if let caption {
                     Text(caption)
                         .font(.custom("HelveticaNeue", size: 22))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(appearance.ink)
                 }
                 Spacer(minLength: 0)
                 Text("\(display) pt/s")
                     .font(.custom("HelveticaNeue", size: 22))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .frame(minWidth: 72, alignment: .trailing)
             }
             GeometryReader { geo in
@@ -113,11 +115,11 @@ struct SquareSpeedSlider: View {
 
                 ZStack(alignment: .leading) {
                     Rectangle()
-                        .fill(Color.white.opacity(0.22))
+                        .fill(appearance.ink.opacity(0.22))
                         .frame(height: trackHeight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     Rectangle()
-                        .fill(Color.white)
+                        .fill(appearance.ink)
                         .frame(width: handle, height: handle)
                         .offset(x: x)
                 }
@@ -166,62 +168,69 @@ struct SettingsMenuColumn: View {
     @Environment(AppAudioSettings.self) private var audioSettings
     @Environment(\.openURL) private var openURL
     @State private var adsConsent = AdsConsent.shared
+    @State private var showingColorThemes = false
 
     private static let privacyURL = URL(string: "https://www.snakespeare.xyz/privacy")!
     private static let termsURL = URL(string: "https://www.snakespeare.xyz/terms")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("speed")
-                .font(.custom("HelveticaNeue", size: 34))
-                .foregroundStyle(.white)
-            if isTutorial {
-                SquareSpeedSlider(value: .constant(SnakeSpeed.tutorial), isEnabled: false)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
-                    .accessibilityHint("Fixed during tutorial")
-            } else if let playMode {
-                SquareSpeedSlider(value: speedSettings.binding(for: playMode))
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
+            if showingColorThemes {
+                booleanToggleRow(
+                    title: "invert colors",
+                    isOn: appearance.invertColors,
+                    toggle: { appearance.invertColors.toggle() }
+                )
+                settingsItem("back") { showingColorThemes = false }
+                    .padding(.top, 8)
             } else {
-                SquareSpeedSlider(value: speedSettings.universalBinding)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
-                    .accessibilityHint("Applies to daily, classic, and time attack")
-            }
-            booleanToggleRow(
-                title: "white",
-                isOn: appearance.invertColors,
-                toggle: { appearance.invertColors.toggle() }
-            )
-            booleanToggleRow(
-                title: "music",
-                isOn: audioSettings.musicEnabled,
-                toggle: { audioSettings.musicEnabled.toggle() }
-            )
-            booleanToggleRow(
-                title: "sfx",
-                isOn: audioSettings.sfxEnabled,
-                toggle: { audioSettings.sfxEnabled.toggle() },
-                accessibilityName: "SFX"
-            )
-            if adsConsent.isPrivacyOptionsRequired {
-                settingsItem("ads") {
-                    Task { await adsConsent.presentPrivacyOptions() }
+                Text("speed")
+                    .font(.custom("HelveticaNeue", size: 34))
+                    .foregroundStyle(appearance.ink)
+                if isTutorial {
+                    SquareSpeedSlider(value: .constant(SnakeSpeed.tutorial), isEnabled: false)
+                        .padding(.top, 6)
+                        .padding(.bottom, 10)
+                        .accessibilityHint("Fixed during tutorial")
+                } else if let playMode {
+                    SquareSpeedSlider(value: speedSettings.binding(for: playMode))
+                        .padding(.top, 6)
+                        .padding(.bottom, 10)
+                } else {
+                    SquareSpeedSlider(value: speedSettings.universalBinding)
+                        .padding(.top, 6)
+                        .padding(.bottom, 10)
+                        .accessibilityHint("Applies to daily, classic, and time attack")
                 }
-                .accessibilityHint("Change ad privacy choices")
+                settingsItem("color themes") { showingColorThemes = true }
+                booleanToggleRow(
+                    title: "music",
+                    isOn: audioSettings.musicEnabled,
+                    toggle: { audioSettings.musicEnabled.toggle() }
+                )
+                booleanToggleRow(
+                    title: "sfx",
+                    isOn: audioSettings.sfxEnabled,
+                    toggle: { audioSettings.sfxEnabled.toggle() },
+                    accessibilityName: "SFX"
+                )
+                if adsConsent.isPrivacyOptionsRequired {
+                    settingsItem("ads") {
+                        Task { await adsConsent.presentPrivacyOptions() }
+                    }
+                    .accessibilityHint("Change ad privacy choices")
+                }
+                settingsItem("privacy") { openURL(Self.privacyURL) }
+                settingsItem("terms") { openURL(Self.termsURL) }
+                settingsItem("back", action: onBack)
+                    .padding(.top, 8)
             }
-            settingsItem("privacy") { openURL(Self.privacyURL) }
-            settingsItem("terms") { openURL(Self.termsURL) }
-            settingsItem("back", action: onBack)
-                .padding(.top, 8)
         }
         .background {
             GeometryReader { geo in
                 let leftGap = geo.frame(in: .global).minX
                 Rectangle()
-                    .fill(Color.black)
+                    .fill(appearance.canvas)
                     .padding(.trailing, -36)
                     .padding(.vertical, -12)
                     .padding(.leading, -leftGap)
@@ -239,14 +248,14 @@ struct SettingsMenuColumn: View {
         return HStack(alignment: .center, spacing: 12) {
             Text(title)
                 .font(.custom("HelveticaNeue", size: 34))
-                .foregroundStyle(.white)
+                .foregroundStyle(appearance.ink)
             Button(action: toggle) {
                 ZStack {
                     Rectangle()
-                        .strokeBorder(Color.white, lineWidth: 1.5)
+                        .strokeBorder(appearance.ink, lineWidth: 1.5)
                     if isOn {
                         Rectangle()
-                            .fill(Color.white)
+                            .fill(appearance.ink)
                             .padding(4)
                     }
                 }
@@ -261,7 +270,7 @@ struct SettingsMenuColumn: View {
     private func settingsItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
@@ -287,7 +296,7 @@ private extension SnakeSpeedSettings {
     }
 }
 
-/// Palette invert: blacks become white and whites become black.
+/// Color modes. Invert interchanges the field (`#010101`) with the letter ink (white).
 @Observable
 @MainActor
 final class AppAppearance {
@@ -297,28 +306,20 @@ final class AppAppearance {
         didSet { UserDefaults.standard.set(invertColors, forKey: Self.invertKey) }
     }
 
+    /// Shared start/pause/game-over settings sheet. Reset when a run begins.
+    var settingsMenuPresented = false
+
+    /// Field behind the letters. `#010101`, or white when colors are interchanged.
+    var canvas: Color {
+        invertColors ? .white : .canvasBlack
+    }
+
+    /// Letters, type, and strokes. White, or `#010101` when colors are interchanged.
+    var ink: Color {
+        invertColors ? .canvasBlack : .white
+    }
+
     init() {
         invertColors = UserDefaults.standard.bool(forKey: Self.invertKey)
-    }
-}
-
-extension View {
-    /// Flattens the view then inverts luminance so black/white swap together, including Canvas.
-    func invertedPalette(_ invert: Bool) -> some View {
-        modifier(InvertPaletteModifier(invert: invert))
-    }
-}
-
-private struct InvertPaletteModifier: ViewModifier {
-    var invert: Bool
-
-    func body(content: Content) -> some View {
-        if invert {
-            content
-                .compositingGroup()
-                .colorInvert()
-        } else {
-            content
-        }
     }
 }

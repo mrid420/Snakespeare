@@ -20,6 +20,8 @@ struct GameOverShareCard: View {
     var epitaph: String
     var didWin: Bool = false
 
+    @Environment(AppAppearance.self) private var appearance
+
     private var scale: CGFloat {
         PlayfieldRenderer.sharePixelSize.width / max(crop.width, 1)
     }
@@ -27,7 +29,7 @@ struct GameOverShareCard: View {
     var body: some View {
         let card = PlayfieldRenderer.sharePixelSize
         ZStack {
-            Color.canvasBlack
+            appearance.canvas
 
             Canvas { context, _ in
                 var world = context
@@ -46,26 +48,29 @@ struct GameOverShareCard: View {
                     camera: camera,
                     viewport: crop,
                     worldCenter: worldCenter,
-                    worldRadius: worldRadius
+                    worldRadius: worldRadius,
+                    ink: appearance.ink
                 )
-                PlayfieldRenderer.drawWorldBounds(in: world, arena: arena)
+                PlayfieldRenderer.drawWorldBounds(in: world, arena: arena, ink: appearance.ink)
                 PlayfieldRenderer.drawFloaters(
                     in: world,
                     camera: camera,
                     viewport: crop,
                     floaters: floaters,
-                    fontName: font.fontName
+                    fontName: font.fontName,
+                    ink: appearance.ink
                 )
                 PlayfieldRenderer.drawGlyphs(
                     glyphs,
                     in: world,
                     camera: camera,
                     viewport: crop,
-                    font: font
+                    font: font,
+                    ink: appearance.ink
                 )
             }
 
-            Color.black.opacity(0.62)
+            appearance.canvas.opacity(0.62)
 
             GameOverScoreCopy(
                 score: score,
@@ -80,14 +85,19 @@ struct GameOverShareCard: View {
             .offset(y: -40 * scale)
         }
         .frame(width: card.width, height: card.height)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.invertColors ? .light : .dark)
     }
 
     /// Uniform extra size for score + epitaph on the share card only.
     private static let shareCopyScale: CGFloat = 1.5
 
     @MainActor
-    static func image(engine: WordSnakeEngine, score: Int, epitaph: String) -> UIImage? {
+    static func image(
+        engine: WordSnakeEngine,
+        score: Int,
+        epitaph: String,
+        appearance: AppAppearance
+    ) -> UIImage? {
         let viewport = engine.viewportSize
         let crop = PlayfieldRenderer.shareCrop(viewport: viewport)
         let camera = PlayfieldRenderer.shareCamera(
@@ -107,17 +117,23 @@ struct GameOverShareCard: View {
             epitaph: epitaph,
             didWin: engine.hasWon
         )
+        .environment(appearance)
         return render(card)
     }
 
     /// Score copy on the dark field, for share when there is no live playfield.
     @MainActor
-    static func image(score: Int, epitaph: String, didWin: Bool = false) -> UIImage? {
+    static func image(
+        score: Int,
+        epitaph: String,
+        didWin: Bool = false,
+        appearance: AppAppearance
+    ) -> UIImage? {
         let size = PlayfieldRenderer.sharePixelSize
         let scale = size.width / 390
         let card = ZStack {
-            Color.canvasBlack
-            Color.black.opacity(0.62)
+            appearance.canvas
+            appearance.canvas.opacity(0.62)
             GameOverScoreCopy(
                 score: score,
                 epitaph: epitaph,
@@ -131,7 +147,8 @@ struct GameOverShareCard: View {
             .offset(y: -40 * scale)
         }
         .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.invertColors ? .light : .dark)
+        .environment(appearance)
         return render(card)
     }
 
@@ -333,6 +350,8 @@ private struct HaloedText: View {
     var uiFont: UIFont
     var scale: CGFloat
 
+    @Environment(AppAppearance.self) private var appearance
+
     var body: some View {
         let ink = -GlyphInk.leading(of: text, font: uiFont)
         let sized = max(uiFont.pointSize, 1)
@@ -341,25 +360,25 @@ private struct HaloedText: View {
         ZStack(alignment: .leading) {
             Text(text)
                 .font(font)
-                .foregroundStyle(.black)
+                .foregroundStyle(appearance.canvas)
                 .multilineTextAlignment(.leading)
                 .blur(radius: bloom * 1.7)
                 .opacity(0.4)
             Text(text)
                 .font(font)
-                .foregroundStyle(.black)
+                .foregroundStyle(appearance.canvas)
                 .multilineTextAlignment(.leading)
                 .blur(radius: bloom)
                 .opacity(0.7)
             Text(text)
                 .font(font)
-                .foregroundStyle(.black)
+                .foregroundStyle(appearance.canvas)
                 .multilineTextAlignment(.leading)
                 .blur(radius: bloom * 0.4)
                 .opacity(0.85)
             Text(text)
                 .font(font)
-                .foregroundStyle(.white.opacity(0.95))
+                .foregroundStyle(appearance.ink.opacity(0.95))
                 .multilineTextAlignment(.leading)
         }
         .padding(bloom * 2.2)

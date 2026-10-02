@@ -55,38 +55,37 @@ struct AdUnlockSheet: View {
 
     var body: some View {
         ZStack {
-            Color.canvasBlack.ignoresSafeArea()
+            appearance.canvas.ignoresSafeArea()
             VStack(spacing: 18) {
                 Text(unlock.title)
                     .font(.custom("HelveticaNeue-Bold", size: 20))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(appearance.ink.opacity(0.92))
                 Text(unlock.message)
                     .font(.custom("HelveticaNeue-Medium", size: 15))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(appearance.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
                 Text(statusMessage)
                     .font(.custom("HelveticaNeue-Medium", size: 12))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(appearance.ink.opacity(0.35))
                 Button(watchButtonTitle, action: watchAd)
                     .font(.custom("HelveticaNeue-Bold", size: 17))
-                    .foregroundStyle(.white.opacity(watchButtonEnabled ? 0.9 : 0.45))
+                    .foregroundStyle(appearance.ink.opacity(watchButtonEnabled ? 0.9 : 0.45))
                     .padding(.horizontal, 28)
                     .padding(.vertical, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(.white.opacity(watchButtonEnabled ? 0.45 : 0.2), lineWidth: 1)
+                            .stroke(appearance.ink.opacity(watchButtonEnabled ? 0.45 : 0.2), lineWidth: 1)
                     )
                     .buttonStyle(.menuClick)
                     .disabled(!watchButtonEnabled)
                 Button("Go Pro", action: onGoPro)
                     .font(.custom("HelveticaNeue-Medium", size: 15))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(appearance.ink.opacity(0.45))
                     .buttonStyle(.menuClick)
             }
         }
-        .preferredColorScheme(.dark)
-        .invertedPalette(appearance.invertColors)
+        .preferredColorScheme(appearance.invertColors ? .light : .dark)
         .presentationDetents([.medium])
         .onAppear {
             ads.loadIfNeeded()

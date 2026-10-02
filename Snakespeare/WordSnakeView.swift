@@ -22,7 +22,6 @@ struct WordSnakeView: View {
     @State private var extraTimeAttackHintsUnlocked = false
     @State private var timeAttackContinuesUsed = 0
     @State private var isPaused = false
-    @State private var showSettings = false
     @State private var showScoreboard = false
     /// When the live clue should drop. Frozen into `hintRemaining` while paused.
     @State private var hintDeadline: Date?
@@ -35,6 +34,7 @@ struct WordSnakeView: View {
     @Environment(GameCenter.self) private var gameCenter
     @Environment(DailyProgress.self) private var daily
     @Environment(SnakeSpeedSettings.self) private var speedSettings
+    @Environment(AppAppearance.self) private var appearance
 
     var onHome: () -> Void
     let isTutorial: Bool
@@ -226,7 +226,7 @@ struct WordSnakeView: View {
 
     var body: some View {
         runStack
-            .background(Color.canvasBlack)
+            .background(appearance.canvas)
             .animation(.easeOut(duration: 0.2), value: engine.isDead)
             .animation(.easeOut(duration: 0.2), value: engine.isTimeUp)
             .ignoresSafeArea()
@@ -351,16 +351,18 @@ struct WordSnakeView: View {
                                 camera: engine.cameraOrigin,
                                 viewport: size,
                                 worldCenter: engine.worldCenter,
-                                worldRadius: engine.worldRadius
+                                worldRadius: engine.worldRadius,
+                                ink: appearance.ink
                             )
                         }
-                        PlayfieldRenderer.drawWorldBounds(in: world, arena: arena)
+                        PlayfieldRenderer.drawWorldBounds(in: world, arena: arena, ink: appearance.ink)
                         PlayfieldRenderer.drawFloaters(
                             in: world,
                             camera: engine.cameraOrigin,
                             viewport: size,
                             floaters: engine.floaters,
                             fontName: engine.font.fontName,
+                            ink: appearance.ink,
                             scaleForIndex: { letterPopTimes.scale(for: $0, now: timeline.date.timeIntervalSinceReferenceDate) },
                             isVisible: { index in
                                 guard isTutorial, !tutorialRevealAllFloaters else { return true }
@@ -373,7 +375,8 @@ struct WordSnakeView: View {
                             engine.fireworkCubes,
                             in: world,
                             camera: engine.cameraOrigin,
-                            viewport: size
+                            viewport: size,
+                            ink: appearance.ink
                         )
                     }
                     if tutorialShowsSnake {
@@ -383,6 +386,7 @@ struct WordSnakeView: View {
                             camera: engine.cameraOrigin,
                             viewport: size,
                             font: engine.font,
+                            ink: appearance.ink,
                             headGlow: tutorialGuideHeadGlow(at: timeline.date),
                             headOpacity: tutorialHeadOpacity
                         )
@@ -433,13 +437,13 @@ struct WordSnakeView: View {
                 if let tutorialBannerText {
                     Text(tutorialBannerText)
                         .font(.custom("HelveticaNeue-Medium", size: 13))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(appearance.ink.opacity(0.9))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.black)
+                                .fill(appearance.canvas)
                         )
                         .padding(.horizontal, 20)
                         .padding(.top, engine.mode == .timeAttack ? cornerHitSize : 0)
@@ -541,7 +545,7 @@ struct WordSnakeView: View {
             }
 
             if displayedWinFlash > 0 {
-                Color.white
+                appearance.ink
                     .ignoresSafeArea()
                     .opacity(displayedWinFlash)
                     .allowsHitTesting(false)
@@ -564,18 +568,18 @@ struct WordSnakeView: View {
             VStack(spacing: 8) {
                 Text(revealedDailySpoiler ? String(letters) : String(repeating: "*", count: letters.count))
                     .font(.custom("HelveticaNeue-Medium", size: 19))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .kerning(revealedDailySpoiler ? 1 : 8)
                 if !revealedDailySpoiler {
                     Text("Tap to reveal the word")
                         .font(.custom("HelveticaNeue-Medium", size: 13))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(appearance.ink)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.black)
+                                .fill(appearance.canvas)
                         )
                         .padding(.horizontal, 20)
                 }
@@ -595,11 +599,11 @@ struct WordSnakeView: View {
                 let isFound = engine.mode == .timeAttack || engine.revealedSlots.contains(index)
                 Text(isFound ? String(character) : " ")
                     .font(.custom("HelveticaNeue-Bold", size: 15))
-                    .foregroundStyle(.white.opacity(isFound ? 0.95 : 0.3))
+                    .foregroundStyle(appearance.ink.opacity(isFound ? 0.95 : 0.3))
                     .frame(width: 20, height: 26)
                     .background(
                         RoundedRectangle(cornerRadius: 5)
-                            .stroke(.white.opacity(isFound ? 0.5 : 0.16), lineWidth: 1)
+                            .stroke(appearance.ink.opacity(isFound ? 0.5 : 0.16), lineWidth: 1)
                     )
             }
         }
@@ -663,15 +667,15 @@ struct WordSnakeView: View {
         return Button(action: openScoreboard) {
             ZStack {
                 type
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .blur(radius: 12)
                     .opacity(scorePulse * 0.55)
                 type
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .blur(radius: 5)
                     .opacity(scorePulse * 0.85)
                 type
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .opacity(0.5 + 0.5 * scorePulse)
             }
         }
@@ -696,9 +700,9 @@ struct WordSnakeView: View {
             ForEach(0..<slots, id: \.self) { index in
                 ZStack {
                     Rectangle()
-                        .fill(.white.opacity(0.16))
+                        .fill(appearance.ink.opacity(0.16))
                     Rectangle()
-                        .fill(.white.opacity(0.86))
+                        .fill(appearance.ink.opacity(0.86))
                         .opacity(index < filled ? 1 : 0)
                 }
                 .frame(width: slotWidth, height: Self.hudBarHeight)
@@ -722,9 +726,9 @@ struct WordSnakeView: View {
     private func hudBar(fill: CGFloat) -> some View {
         ZStack(alignment: .leading) {
             Rectangle()
-                .fill(.white.opacity(0.16))
+                .fill(appearance.ink.opacity(0.16))
             Rectangle()
-                .fill(.white.opacity(0.86))
+                .fill(appearance.ink.opacity(0.86))
                 .frame(width: Self.hudBarWidth * fill)
         }
         .frame(width: Self.hudBarWidth, height: Self.hudBarHeight)
@@ -762,20 +766,20 @@ struct WordSnakeView: View {
 
     private var pauseOverlay: some View {
         PauseMenuOverlay(
-            showsSettings: showSettings,
+            showsSettings: appearance.settingsMenuPresented,
             showsScore: showScoreboard,
             playMode: engine.mode,
             isTutorial: isTutorial,
             onResume: {
-                showSettings = false
+                appearance.settingsMenuPresented = false
                 showScoreboard = false
                 setPaused(false)
             },
             onHome: goHome,
             onScore: { showScoreboard = true },
             onScoreBack: { showScoreboard = false },
-            onSettings: { showSettings = true },
-            onSettingsBack: { showSettings = false }
+            onSettings: { appearance.settingsMenuPresented = true },
+            onSettingsBack: { appearance.settingsMenuPresented = false }
         )
         .transition(.identity)
         .zIndex(10)
@@ -791,11 +795,11 @@ struct WordSnakeView: View {
             onContinue: continueAction,
             onPlayAgain: requestNextRun,
             onHome: goHome,
-            onSettings: { showSettings = true },
-            showsSettings: showSettings,
+            onSettings: { appearance.settingsMenuPresented = true },
+            showsSettings: appearance.settingsMenuPresented,
             playMode: engine.mode,
             isTutorial: isTutorial,
-            onSettingsBack: { showSettings = false },
+            onSettingsBack: { appearance.settingsMenuPresented = false },
             onShare: shareGameOverCard
         )
         .zIndex(10)
@@ -857,7 +861,7 @@ struct WordSnakeView: View {
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .frame(width: cornerIconSize, height: cornerIconSize)
             // Pause’s artwork sits smaller in its viewBox; pull play/boost down to that ink size.
             .scaleEffect(cornerIconOpticalScale(for: name))
@@ -994,7 +998,7 @@ struct WordSnakeView: View {
     }
 
     private func goHome() {
-        showSettings = false
+        appearance.settingsMenuPresented = false
         showScoreboard = false
         finishRunIfNeeded(didWin: engine.hasWon)
         endHint()
@@ -1010,7 +1014,7 @@ struct WordSnakeView: View {
         brakeMusicTask?.cancel()
         brakeMusicTask = nil
         isPaused = false
-        showSettings = false
+        appearance.settingsMenuPresented = false
         showScoreboard = false
         hintsUsedThisRun = 0
         purgesUsedThisRun = 0
@@ -1176,7 +1180,12 @@ struct WordSnakeView: View {
             ?? (engine.hasWon
                 ? (engine.mode == .classic ? "Cleared" : "Solved")
                 : "Game Over")
-        let image = GameOverShareCard.image(engine: engine, score: displayedScore, epitaph: epitaph)
+        let image = GameOverShareCard.image(
+            engine: engine,
+            score: displayedScore,
+            epitaph: epitaph,
+            appearance: appearance
+        )
         ShareSheet.presentRun(score: displayedScore, image: image)
     }
 
@@ -1205,7 +1214,7 @@ struct WordSnakeView: View {
         } else {
             engine.absorbIdle(until: now)
             isPaused = false
-            showSettings = false
+            appearance.settingsMenuPresented = false
             showScoreboard = false
             if isPlaying {
                 music.resume()

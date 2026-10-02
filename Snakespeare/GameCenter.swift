@@ -212,6 +212,7 @@ struct ScoreMenuColumn: View {
     var onBack: () -> Void
 
     @Environment(GameCenter.self) private var gameCenter
+    @Environment(AppAppearance.self) private var appearance
     @State private var rows: [GameCenter.Rank] = []
 
     private let minRowHeight: CGFloat = 52
@@ -220,7 +221,7 @@ struct ScoreMenuColumn: View {
         VStack(alignment: .leading, spacing: 20) {
             Text("leaderboard")
                 .font(.custom("HelveticaNeue", size: 34))
-                .foregroundStyle(.white)
+                .foregroundStyle(appearance.ink)
                 .accessibilityAddTraits(.isHeader)
 
             table
@@ -234,7 +235,7 @@ struct ScoreMenuColumn: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack {
-                Color.canvasBlack
+                appearance.canvas
                     .ignoresSafeArea()
                 StartScreenGrid()
                     .ignoresSafeArea()
@@ -278,7 +279,7 @@ struct ScoreMenuColumn: View {
                     }
 
                     Rectangle()
-                        .fill(Color.white)
+                        .fill(appearance.ink)
                         .frame(width: 0.5, height: contentHeight)
                         .frame(maxWidth: .infinity)
                         .allowsHitTesting(false)
@@ -308,7 +309,7 @@ struct ScoreMenuColumn: View {
                             .padding(.horizontal, 12)
                     }
                     .font(.custom("HelveticaNeue", size: 26))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(appearance.ink)
                     .accessibilityLabel("\(row.displayName), \(row.score)")
                 } else {
                     Color.clear
@@ -317,7 +318,7 @@ struct ScoreMenuColumn: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
-                .fill(Color.white)
+                .fill(appearance.ink)
                 .frame(height: 1)
         }
     }
@@ -325,7 +326,7 @@ struct ScoreMenuColumn: View {
     private func menuItem(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.custom("HelveticaNeue", size: 34))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance.ink)
             .buttonStyle(.menuClick)
             .accessibilityLabel(title)
     }
